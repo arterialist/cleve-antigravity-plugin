@@ -1,0 +1,20 @@
+{
+  "name": "cleve",
+  "displayName": "Cleve",
+  "version": "1.0.0",
+  "description": "Interactive Cleve workspace inside Antigravity — browse, preview, edit, and collaborate on live Cleve documents, databases, comments, and HTML blocks alongside chat.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open my Cleve workspace in the side pane and summarize my most recent documents.",
+    "Search my Cleve docs for this project, open the key spec in the side pane, and help refine it.",
+    "Open a Cleve database in table or board view and help me triage open items and review comments."
+  ],
+  "author": {
+    "name": "Cleve for Antigravity",
+    "url": "https://github.com/arterialist/cleve-antigravity-plugin"
+  },
+  "homepage": "https://github.com/arterialist/cleve-antigravity-plugin",
+  "repository": "https://github.com/arterialist/cleve-antigravity-plugin",
+  "license": "MIT",
+  "keywords": ["cleve", "notes", "knowledge-base", "mcp-app", "database", "markdown"]
+}

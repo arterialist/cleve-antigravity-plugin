@@ -1,0 +1,42 @@
+{
+  "name": "cleve-antigravity-plugin",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "Interactive Cleve workspace, live document preview, database views, and MCP App plugin for Google Antigravity",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/arterialist/cleve-antigravity-plugin.git"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs --no-sync",
+    "build:bundle": "node scripts/build.mjs --bundle-only",
+    "build:server": "node scripts/build.mjs --server-only --no-sync",
+    "build:ui": "node scripts/build.mjs --ui-only --no-sync",
+    "install:local": "node scripts/build.mjs --install",
+    "sync": "node scripts/build.mjs --sync-only --install",
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test tests/server.test.mjs",
+    "validate": "agy plugin validate --strict dist-bundle/cleve"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^1.0.0",
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "dompurify": "^3.2.5",
+    "katex": "^0.16.22",
+    "lucide-react": "^0.511.0",
+    "marked": "^15.0.12",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/dompurify": "^3.2.0",
+    "@types/katex": "^0.16.7",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "typescript": "^5.8.3"
+  }
+}

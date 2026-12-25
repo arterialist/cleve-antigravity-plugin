@@ -1,0 +1,1869 @@
+/* ============================================================================
+   Cleve for Antigravity — Authentic Warm Stone & Paper Design System
+   Matches live app.cleve.ai pebble surface ladder, clay terracotta accent,
+   nature-named semantic tones, and Original/Paper typography variants.
+   ============================================================================ */
+
+:root {
+  /* Warm Pebble Surface Ladder — Light */
+  --cleve-canvas: #f6f5f3;
+  --cleve-sidebar: #eeecea;
+  --cleve-paper: #fcfcfc;
+  --cleve-paper-soft: #fbfaf9;
+  --cleve-popover: #ffffff;
+  --cleve-border: #e7e5e2;
+  --cleve-border-strong: #d5d2cd;
+  --cleve-selected: #dedcd9;
+  --cleve-hover: #e8e6e2;
+
+  /* Ink */
+  --cleve-ink: #0b0a09;
+  --cleve-ink-2: #353230;
+  --cleve-ink-muted: #55524f;
+  --cleve-ink-subtle: #78746f;
+
+  /* Primary CTA & Brand */
+  --cleve-cta-bg: #191715;
+  --cleve-cta-fg: #fbfaf9;
+  --cleve-cta-hover: #2d2926;
+  --cleve-gold: #fbc627;
+
+  /* Nature Accents — Light */
+  --clay-bg: #f9e4d8;
+  --clay-fg: #b75a2f;
+  --clay-solid: #d16e3f;
+  --clay-border: #f0ccb8;
+
+  --creek-bg: #e3edf5;
+  --creek-fg: #3f6d92;
+  --creek-border: #c5daea;
+
+  --moss-bg: #e2f0e5;
+  --moss-fg: #3b7a4f;
+  --moss-border: #c3e0ca;
+
+  --pollen-bg: #faf0cc;
+  --pollen-fg: #8f6a0e;
+  --pollen-border: #ecda99;
+
+  --berry-bg: #fae3e0;
+  --berry-fg: #bb4038;
+  --berry-border: #efc2bc;
+
+  --orchid-bg: #f3e6f1;
+  --orchid-fg: #85578a;
+  --orchid-border: #dfc4dc;
+
+  --mention-bg: #e8f0fc;
+  --mention-fg: #216cc7;
+  --mention-hover: #d8e6fb;
+
+  /* Typography */
+  --font-original: 'Timeless Sans', 'Avenir Next', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-paper: 'Timeless Serif', 'Iowan Old Style', 'Charter', 'New York', Georgia, serif;
+  --font-mono: 'Geist Mono', 'SF Mono', ui-monospace, Menlo, Consolas, monospace;
+  --font-ui: var(--font-sans, var(--font-original));
+  --font-doc: var(--font-original);
+
+  /* Radii & Motion */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --shadow-popover: 0 8px 24px rgba(15, 13, 11, 0.08), 0 1px 2px rgba(15, 13, 11, 0.05);
+}
+
+:root[data-theme='dark'],
+:root.dark {
+  /* Warm Pebble Surface Ladder — Dark (Designed, NOT inverted) */
+  --cleve-canvas: #131110;
+  --cleve-sidebar: #191715;
+  --cleve-paper: #1b1917;
+  --cleve-paper-soft: #171513;
+  --cleve-popover: #201e1c;
+  --cleve-border: #282624;
+  --cleve-border-strong: #3a3734;
+  --cleve-selected: #353230;
+  --cleve-hover: #262422;
+
+  /* Ink */
+  --cleve-ink: #fbfaf9;
+  --cleve-ink-2: #dedbd7;
+  --cleve-ink-muted: #a3a09d;
+  --cleve-ink-subtle: #787572;
+
+  /* Primary CTA */
+  --cleve-cta-bg: #fbfaf9;
+  --cleve-cta-fg: #191715;
+  --cleve-cta-hover: #e7e5e2;
+
+  /* Nature Accents — Dark */
+  --clay-bg: #2d160c;
+  --clay-fg: #e9a37f;
+  --clay-solid: #d16e3f;
+  --clay-border: #4a2617;
+
+  --creek-bg: #1d2833;
+  --creek-fg: #8db4d4;
+  --creek-border: #2c3e50;
+
+  --moss-bg: #1e2c22;
+  --moss-fg: #86c29a;
+  --moss-border: #2c4333;
+
+  --pollen-bg: #302812;
+  --pollen-fg: #e0b04a;
+  --pollen-border: #4c3e1b;
+
+  --berry-bg: #35191b;
+  --berry-fg: #ea7f78;
+  --berry-border: #55282b;
+
+  --orchid-bg: #2a1f2b;
+  --orchid-fg: #c49ac4;
+  --orchid-border: #423144;
+
+  --mention-bg: #172b45;
+  --mention-fg: #8fc2ff;
+  --mention-hover: #1f395b;
+
+  --shadow-popover: 0 12px 28px rgba(0, 0, 0, 0.42), 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+:root[data-style='paper'] {
+  --font-doc: var(--font-paper);
+}
+
+/* ---------- Base Reset ---------- */
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body, #root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: var(--cleve-canvas);
+  color: var(--cleve-ink);
+  font-family: var(--font-ui);
+  font-size: 13.5px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body.inline-surface,
+body.inline-surface #root {
+  height: auto;
+  min-height: 0;
+  background: transparent;
+}
+
+button, input, textarea, select {
+  font-family: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+a:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--clay-solid);
+  outline-offset: 1px;
+}
+
+/* Scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--cleve-border-strong);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--cleve-ink-subtle);
+}
+
+/* ---------- Utility & Controls ---------- */
+.cleve-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--cleve-ink-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  transition: background 140ms var(--ease-out), color 140ms var(--ease-out), border-color 140ms var(--ease-out);
+  white-space: nowrap;
+}
+.cleve-btn:hover:not(:disabled) {
+  background: var(--cleve-hover);
+  color: var(--cleve-ink);
+}
+.cleve-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.cleve-btn.active {
+  background: var(--cleve-selected);
+  color: var(--cleve-ink);
+}
+.cleve-btn-icon {
+  min-width: 28px;
+  padding: 4px 6px;
+}
+.cleve-btn-outline {
+  border-color: var(--cleve-border-strong);
+  background: var(--cleve-paper);
+}
+.cleve-btn-outline:hover:not(:disabled) {
+  background: var(--cleve-hover);
+}
+.cleve-btn-primary {
+  background: var(--cleve-cta-bg);
+  color: var(--cleve-cta-fg);
+  border-color: var(--cleve-cta-bg);
+}
+.cleve-btn-primary:hover:not(:disabled) {
+  background: var(--cleve-cta-hover);
+  color: var(--cleve-cta-fg);
+}
+.cleve-btn-clay {
+  background: var(--clay-bg);
+  color: var(--clay-fg);
+  border-color: var(--clay-border);
+}
+.cleve-btn-clay:hover:not(:disabled) {
+  filter: brightness(0.97);
+}
+.cleve-btn-danger {
+  color: var(--berry-fg);
+}
+.cleve-btn-danger:hover:not(:disabled) {
+  background: var(--berry-bg);
+  color: var(--berry-fg);
+}
+
+.cleve-segmented {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--cleve-sidebar);
+  border: 1px solid var(--cleve-border);
+  gap: 1px;
+}
+.cleve-segmented button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--cleve-ink-muted);
+  font-size: 12px;
+  font-weight: 500;
+  transition: background 140ms var(--ease-out), color 140ms var(--ease-out);
+}
+.cleve-segmented button:hover {
+  color: var(--cleve-ink);
+}
+.cleve-segmented button.active {
+  background: var(--cleve-paper);
+  color: var(--cleve-ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+.cleve-input {
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--cleve-border-strong);
+  background: var(--cleve-paper);
+  color: var(--cleve-ink);
+  font-size: 13px;
+}
+.cleve-input::placeholder {
+  color: var(--cleve-ink-subtle);
+}
+
+.cleve-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  background: var(--cleve-border);
+  color: var(--cleve-ink-muted);
+}
+.cleve-badge-clay {
+  background: var(--clay-bg);
+  color: var(--clay-fg);
+}
+.cleve-badge-creek {
+  background: var(--creek-bg);
+  color: var(--creek-fg);
+}
+
+/* ---------- Workspace Shell (3-Pane + Compact Side Pane) ---------- */
+.cleve-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--cleve-canvas);
+}
+
+.cleve-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+}
+
+/* Left Sidebar */
+.cleve-sidebar {
+  width: 256px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--cleve-sidebar);
+  border-right: 1px solid var(--cleve-border);
+  overflow: hidden;
+  z-index: 20;
+}
+
+.cleve-sidebar.drawer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: min(292px, 84vw);
+  box-shadow: var(--shadow-popover);
+}
+
+.cleve-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(11, 10, 9, 0.28);
+  z-index: 15;
+}
+
+.cleve-sidebar-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 10px 8px;
+  border-bottom: 1px solid var(--cleve-border);
+}
+
+.cleve-org-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 5px 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  text-align: left;
+}
+.cleve-org-btn:hover {
+  background: var(--cleve-hover);
+}
+.cleve-org-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cleve-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cleve-search-box {
+  padding: 8px 10px 6px;
+}
+.cleve-search-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--cleve-paper);
+  border: 1px solid var(--cleve-border);
+}
+.cleve-search-input-wrap:focus-within {
+  border-color: var(--clay-solid);
+}
+.cleve-search-input-wrap input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  font-size: 12.5px;
+  outline: none;
+}
+.cleve-search-mode-btn {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: none;
+  background: var(--cleve-sidebar);
+  color: var(--cleve-ink-muted);
+}
+.cleve-search-mode-btn.semantic {
+  background: var(--clay-bg);
+  color: var(--clay-fg);
+}
+
+.cleve-quick-actions {
+  display: flex;
+  gap: 4px;
+  padding: 4px 10px 8px;
+}
+.cleve-quick-actions .cleve-btn {
+  flex: 1;
+  font-size: 12px;
+  padding: 4px 7px;
+  border: 1px solid var(--cleve-border);
+  background: var(--cleve-paper-soft);
+}
+
+.cleve-sidebar-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 8px 12px;
+}
+
+.cleve-section-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 8px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--cleve-ink-subtle);
+}
+
+.cleve-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-height: 29px;
+  padding: 4px 7px;
+  border-radius: var(--radius-sm);
+  border: none;
+  background: transparent;
+  color: var(--cleve-ink-2);
+  font-size: 13px;
+  text-align: left;
+  transition: background 120ms var(--ease-out);
+}
+.cleve-tree-row:hover {
+  background: var(--cleve-hover);
+  color: var(--cleve-ink);
+}
+.cleve-tree-row.active {
+  background: var(--cleve-selected);
+  color: var(--cleve-ink);
+  font-weight: 550;
+}
+.cleve-tree-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cleve-tree-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  color: var(--cleve-ink-subtle);
+  flex-shrink: 0;
+}
+.cleve-tree-chevron:hover {
+  background: var(--cleve-border);
+  color: var(--cleve-ink);
+}
+.cleve-db-icon {
+  color: var(--clay-fg);
+  flex-shrink: 0;
+}
+.cleve-folder-icon {
+  color: var(--cleve-ink-muted);
+  flex-shrink: 0;
+}
+.cleve-note-icon {
+  color: var(--cleve-ink-subtle);
+  flex-shrink: 0;
+}
+.cleve-pin-dot {
+  color: var(--clay-solid);
+  flex-shrink: 0;
+}
+
+.cleve-sidebar-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--cleve-border);
+  font-size: 11.5px;
+  color: var(--cleve-ink-muted);
+}
+
+/* ---------- Center Workspace Column ---------- */
+.cleve-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--cleve-canvas);
+  overflow: hidden;
+}
+
+/* Multi-Tab Strip */
+.cleve-tabbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 10px 0;
+  background: var(--cleve-sidebar);
+  border-bottom: 1px solid var(--cleve-border);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.cleve-tabbar::-webkit-scrollbar {
+  display: none;
+}
+
+.cleve-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 196px;
+  min-width: 84px;
+  height: 31px;
+  padding: 0 8px 0 10px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 7px 7px 0 0;
+  background: transparent;
+  color: var(--cleve-ink-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 120ms var(--ease-out), color 120ms var(--ease-out);
+}
+.cleve-tab:hover {
+  background: var(--cleve-hover);
+  color: var(--cleve-ink);
+}
+.cleve-tab.active {
+  background: var(--cleve-canvas);
+  color: var(--cleve-ink);
+  border-color: var(--cleve-border);
+  position: relative;
+}
+.cleve-tab.active::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  background: var(--cleve-canvas);
+}
+.cleve-tab-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cleve-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--cleve-ink-subtle);
+  padding: 0;
+}
+.cleve-tab-close:hover {
+  background: var(--cleve-border);
+  color: var(--cleve-ink);
+}
+.cleve-dirty-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--clay-solid);
+  flex-shrink: 0;
+}
+
+/* Action Toolbar */
+.cleve-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--cleve-border);
+  background: var(--cleve-canvas);
+  flex-shrink: 0;
+}
+.cleve-toolbar-left,
+.cleve-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.cleve-toolbar-left {
+  flex: 1;
+}
+
+.cleve-breadcrumbs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--cleve-ink-muted);
+  overflow: hidden;
+}
+.cleve-crumb-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  border: none;
+  background: transparent;
+  color: var(--cleve-ink-muted);
+  font-size: 12.5px;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cleve-crumb-btn:hover {
+  background: var(--cleve-hover);
+  color: var(--cleve-ink);
+}
+.cleve-crumb-current {
+  color: var(--cleve-ink);
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- Document View ---------- */
+.cleve-doc-viewport {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 24px 24px 64px;
+  position: relative;
+}
+.cleve-shell.compact .cleve-doc-viewport {
+  padding: 16px 16px 56px;
+}
+
+.cleve-doc-column {
+  width: 100%;
+  max-width: 65ch;
+  margin: 0 auto;
+  font-family: var(--font-doc);
+}
+.cleve-doc-column.full-width {
+  max-width: 1080px;
+}
+
+.cleve-doc-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.cleve-doc-split-pane {
+  overflow-y: auto;
+  padding: 20px 22px 64px;
+  min-width: 0;
+}
+.cleve-doc-split-pane:first-child {
+  border-right: 1px solid var(--cleve-border);
+  background: var(--cleve-paper-soft);
+}
+
+.cleve-doc-header {
+  margin-bottom: 16px;
+}
+.cleve-doc-meta-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  color: var(--cleve-ink-muted);
+}
+.cleve-doc-title {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+  color: var(--cleve-ink);
+  word-break: break-word;
+}
+.cleve-doc-title-input {
+  width: 100%;
+  border: none;
+  background: transparent;
+  font-family: var(--font-doc);
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+  color: var(--cleve-ink);
+  outline: none;
+  padding: 0;
+}
+
+/* Inline Database Properties Bar directly below H1 */
+.cleve-props-bar {
+  margin: 14px 0 22px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--cleve-paper);
+  border: 1px solid var(--cleve-border);
+  font-family: var(--font-ui);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.cleve-prop-row {
+  display: grid;
+  grid-template-columns: minmax(96px, 136px) 1fr;
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
+}
+.cleve-prop-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--cleve-ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cleve-prop-value {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+
+.cleve-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.cleve-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.cleve-prop-inline-input,
+.cleve-prop-inline-select {
+  height: 26px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  font-size: 12.5px;
+  color: var(--cleve-ink);
+  min-width: 100px;
+  transition: border-color 120ms, background 120ms;
+}
+.cleve-prop-inline-input:hover,
+.cleve-prop-inline-select:hover,
+.cleve-prop-inline-input:focus,
+.cleve-prop-inline-select:focus {
+  border-color: var(--cleve-border-strong);
+  background: var(--cleve-canvas);
+}
+
+/* ---------- Cleve Prose (Authentic Document Typography) ---------- */
+.cleve-prose {
+  font-family: var(--font-doc);
+  font-size: 15.5px;
+  font-weight: 400;
+  line-height: 1.65;
+  color: var(--cleve-ink);
+  word-wrap: break-word;
+}
+.cleve-prose > *:first-child {
+  margin-top: 0;
+}
+.cleve-prose p {
+  margin: 0 0 1.05em;
+}
+.cleve-prose h1 {
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+  margin: 1.5em 0 0.55em;
+}
+.cleve-prose h2 {
+  font-size: 22.5px;
+  font-weight: 600;
+  line-height: 1.24;
+  letter-spacing: -0.012em;
+  margin: 1.55em 0 0.5em;
+  padding-bottom: 0.2em;
+}
+.cleve-prose h3 {
+  font-size: 18.5px;
+  font-weight: 600;
+  line-height: 1.28;
+  letter-spacing: -0.008em;
+  margin: 1.35em 0 0.4em;
+}
+.cleve-prose h4 {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.32;
+  margin: 1.2em 0 0.35em;
+}
+.cleve-prose ul,
+.cleve-prose ol {
+  margin: 0 0 1.05em;
+  padding-left: 1.5em;
+}
+.cleve-prose li {
+  margin: 0.25em 0;
+}
+.cleve-prose li.cleve-task-item {
+  list-style: none;
+  margin-left: -1.35em;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.cleve-prose li.cleve-task-item input[type='checkbox'] {
+  margin-top: 4px;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--clay-solid);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.cleve-prose li.cleve-task-item.checked > span {
+  text-decoration: line-through;
+  color: var(--cleve-ink-muted);
+}
+
+.cleve-prose a {
+  color: var(--clay-fg);
+  text-decoration: underline;
+  text-decoration-color: var(--clay-border);
+  text-underline-offset: 2px;
+}
+.cleve-prose a:hover {
+  text-decoration-color: var(--clay-fg);
+}
+
+/* Wikilink & Person Mention Chips */
+.cleve-prose a.cleve-wikilink,
+.cleve-prose .cleve-person-mention {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0.05em 0.38em;
+  border-radius: 0.35em;
+  background: var(--mention-bg);
+  color: var(--mention-fg);
+  text-decoration: none;
+  font-family: var(--font-ui);
+  font-size: 0.92em;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms var(--ease-out);
+}
+.cleve-prose a.cleve-wikilink:hover,
+.cleve-prose .cleve-person-mention:hover {
+  background: var(--mention-hover);
+  text-decoration: none;
+}
+
+/* Highlights & Marks */
+.cleve-prose mark,
+.cleve-prose mark[data-color='yellow'] {
+  background: var(--pollen-bg);
+  color: inherit;
+  padding: 0.04em 0.22em;
+  border-radius: 3px;
+}
+.cleve-prose mark[data-color='green'] {
+  background: var(--moss-bg);
+}
+.cleve-prose mark[data-color='blue'] {
+  background: var(--creek-bg);
+}
+.cleve-prose mark[data-color='red'] {
+  background: var(--berry-bg);
+}
+.cleve-prose mark[data-color='purple'] {
+  background: var(--orchid-bg);
+}
+.cleve-prose u {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1.5px;
+}
+
+/* Comment Highlight Anchors */
+.cleve-prose .cleve-comment-mark {
+  background: var(--pollen-bg);
+  border-bottom: 2px solid var(--pollen-fg);
+  padding: 0.02em 0.14em;
+  border-radius: 3px;
+  cursor: pointer;
+  transition: filter 120ms;
+}
+.cleve-prose .cleve-comment-mark:hover,
+.cleve-prose .cleve-comment-mark.active {
+  filter: brightness(0.93);
+}
+
+/* Blockquote */
+.cleve-prose blockquote {
+  margin: 1.1em 0;
+  padding: 0.2em 0 0.2em 1em;
+  border-left: 3px solid var(--cleve-border-strong);
+  color: var(--cleve-ink-2);
+}
+.cleve-prose blockquote p:last-child {
+  margin-bottom: 0;
+}
+
+/* Cleve Soft-Tinted Callouts (0.5rem radius, no heavy border) */
+.cleve-callout {
+  display: flex;
+  gap: 11px;
+  margin: 1.15em 0;
+  padding: 13px 15px;
+  border-radius: 8px;
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 1.55;
+}
+.cleve-callout-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.cleve-callout-body {
+  flex: 1;
+  min-width: 0;
+}
+.cleve-callout-title {
+  font-weight: 600;
+  font-size: 13px;
+  letter-spacing: 0.01em;
+  margin-bottom: 3px;
+}
+.cleve-callout-body p:last-child {
+  margin-bottom: 0;
+}
+.cleve-callout-note {
+  background: var(--creek-bg);
+  color: var(--cleve-ink);
+}
+.cleve-callout-note .cleve-callout-icon,
+.cleve-callout-note .cleve-callout-title {
+  color: var(--creek-fg);
+}
+.cleve-callout-tip {
+  background: var(--moss-bg);
+  color: var(--cleve-ink);
+}
+.cleve-callout-tip .cleve-callout-icon,
+.cleve-callout-tip .cleve-callout-title {
+  color: var(--moss-fg);
+}
+.cleve-callout-important {
+  background: var(--clay-bg);
+  color: var(--cleve-ink);
+}
+.cleve-callout-important .cleve-callout-icon,
+.cleve-callout-important .cleve-callout-title {
+  color: var(--clay-fg);
+}
+.cleve-callout-warning {
+  background: var(--pollen-bg);
+  color: var(--cleve-ink);
+}
+.cleve-callout-warning .cleve-callout-icon,
+.cleve-callout-warning .cleve-callout-title {
+  color: var(--pollen-fg);
+}
+.cleve-callout-caution {
+  background: var(--berry-bg);
+  color: var(--cleve-ink);
+}
+.cleve-callout-caution .cleve-callout-icon,
+.cleve-callout-caution .cleve-callout-title {
+  color: var(--berry-fg);
+}
+
+/* Collapsible <details> toggles & toggle headings */
+.cleve-prose details {
+  margin: 0.9em 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--cleve-paper);
+  border: 1px solid var(--cleve-border);
+}
+.cleve-prose details > summary {
+  cursor: pointer;
+  font-weight: 550;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  user-select: none;
+}
+.cleve-prose details > summary::-webkit-details-marker {
+  display: none;
+}
+.cleve-prose details > summary::before {
+  content: '▸';
+  display: inline-block;
+  font-size: 12px;
+  color: var(--cleve-ink-muted);
+  transition: transform 140ms var(--ease-out);
+}
+.cleve-prose details[open] > summary::before {
+  transform: rotate(90deg);
+}
+.cleve-prose details > summary h1,
+.cleve-prose details > summary h2,
+.cleve-prose details > summary h3,
+.cleve-prose details > summary h4 {
+  margin: 0;
+  display: inline;
+}
+.cleve-prose .cleve-details-body {
+  padding-top: 8px;
+  padding-left: 18px;
+}
+
+/* Inline code & Code blocks */
+.cleve-prose code {
+  font-family: var(--font-mono);
+  font-size: 0.87em;
+  padding: 0.12em 0.36em;
+  border-radius: 4px;
+  background: var(--creek-bg);
+  color: var(--creek-fg);
+}
+.cleve-code-wrap {
+  margin: 1.15em 0;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--cleve-border);
+  background: var(--cleve-paper);
+  overflow: hidden;
+  font-family: var(--font-ui);
+}
+.cleve-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  background: var(--cleve-sidebar);
+  border-bottom: 1px solid var(--cleve-border);
+  font-size: 11.5px;
+  color: var(--cleve-ink-muted);
+}
+.cleve-code-wrap pre {
+  margin: 0;
+  padding: 13px 15px;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 12.8px;
+  line-height: 1.55;
+  color: var(--cleve-ink);
+}
+.cleve-code-wrap pre code {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  font-size: inherit;
+}
+
+/* Tables in Markdown */
+.cleve-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1.2em 0;
+  font-family: var(--font-ui);
+  font-size: 13.5px;
+  border: 1px solid var(--cleve-border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--cleve-paper);
+}
+.cleve-prose th,
+.cleve-prose td {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--cleve-border);
+  border-right: 1px solid var(--cleve-border);
+  text-align: left;
+  vertical-align: top;
+}
+.cleve-prose th:last-child,
+.cleve-prose td:last-child {
+  border-right: none;
+}
+.cleve-prose tr:last-child td {
+  border-bottom: none;
+}
+.cleve-prose th {
+  background: var(--cleve-sidebar);
+  font-weight: 600;
+  font-size: 12.5px;
+  color: var(--cleve-ink-2);
+}
+
+/* Images & HR */
+.cleve-prose img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+  border: 1px solid var(--cleve-border);
+  margin: 0.75em 0;
+}
+.cleve-prose img[data-align='center'] {
+  display: block;
+  margin-left: auto;
+  margin-right: auto;
+}
+.cleve-prose hr {
+  border: none;
+  border-top: 1px solid var(--cleve-border);
+  margin: 1.75em 0;
+}
+
+/* Math Blocks */
+.cleve-math-block {
+  margin: 1.15em 0;
+  padding: 10px 14px;
+  overflow-x: auto;
+  text-align: center;
+  border-radius: 8px;
+  background: var(--cleve-paper);
+  border: 1px solid var(--cleve-border);
+}
+
+/* Interactive `html cleve-block` & Mermaid Cards */
+.cleve-embed-card {
+  margin: 1.25em 0;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--cleve-border);
+  background: var(--cleve-paper);
+  overflow: hidden;
+  font-family: var(--font-ui);
+}
+.cleve-embed-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--cleve-sidebar);
+  border-bottom: 1px solid var(--cleve-border);
+}
+.cleve-embed-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--cleve-ink);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cleve-embed-iframe {
+  width: 100%;
+  border: none;
+  display: block;
+  background: var(--cleve-paper);
+  transition: height 120ms var(--ease-out);
+}
+.cleve-embed-editor {
+  width: 100%;
+  min-height: 220px;
+  padding: 12px 14px;
+  border: none;
+  background: var(--cleve-paper-soft);
+  color: var(--cleve-ink);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  resize: vertical;
+  outline: none;
+}
+
+/* YouTube Preview Card */
+.cleve-youtube-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 1.15em 0;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--cleve-border);
+  background: var(--cleve-paper);
+  font-family: var(--font-ui);
+}
+.cleve-youtube-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.cleve-youtube-play {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--berry-bg);
+  color: var(--berry-fg);
+  flex-shrink: 0;
+}
+
+/* Markdown Source Editor */
+.cleve-editor-textarea {
+  width: 100%;
+  min-height: 520px;
+  border: none;
+  background: transparent;
+  color: var(--cleve-ink);
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  line-height: 1.65;
+  resize: none;
+  outline: none;
+}
+
+/* Floating Selection Action Bar */
+.cleve-selection-bar {
+  position: sticky;
+  bottom: 14px;
+  z-index: 25;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 12px auto 0;
+  padding: 5px 8px;
+  border-radius: 999px;
+  background: var(--cleve-popover);
+  border: 1px solid var(--cleve-border-strong);
+  box-shadow: var(--shadow-popover);
+  font-family: var(--font-ui);
+}
+
+/* ---------- Database View (Table / Board / Calendar) ---------- */
+.cleve-db-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.cleve-db-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 16px 20px 12px;
+  border-bottom: 1px solid var(--cleve-border);
+}
+.cleve-db-title {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  margin: 0;
+}
+.cleve-db-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cleve-db-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px 20px 40px;
+}
+
+/* Database Table */
+.cleve-db-table-wrap {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--cleve-border);
+  background: var(--cleve-paper);
+  overflow-x: auto;
+}
+.cleve-db-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.cleve-db-table th {
+  position: sticky;
+  top: 0;
+  background: var(--cleve-sidebar);
+  padding: 9px 12px;
+  text-align: left;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--cleve-ink-muted);
+  border-bottom: 1px solid var(--cleve-border);
+  border-right: 1px solid var(--cleve-border);
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+.cleve-db-table th:last-child,
+.cleve-db-table td:last-child {
+  border-right: none;
+}
+.cleve-db-table td {
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--cleve-border);
+  border-right: 1px solid var(--cleve-border);
+  vertical-align: middle;
+}
+.cleve-db-table tr:last-child td {
+  border-bottom: none;
+}
+.cleve-db-table tbody tr:hover {
+  background: var(--cleve-canvas);
+}
+.cleve-db-title-cell {
+  font-weight: 550;
+  color: var(--cleve-ink);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.cleve-db-title-cell:hover {
+  color: var(--clay-fg);
+}
+.cleve-num-cell {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Database Board (Kanban) */
+.cleve-board-grid {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  min-height: 100%;
+  padding-bottom: 16px;
+}
+.cleve-board-col {
+  width: 268px;
+  flex-shrink: 0;
+  border-radius: var(--radius-md);
+  background: var(--cleve-sidebar);
+  border: 1px solid var(--cleve-border);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cleve-board-col-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 2px 4px;
+}
+.cleve-board-card {
+  padding: 11px 12px;
+  border-radius: 8px;
+  background: var(--cleve-paper);
+  border: 1px solid var(--cleve-border);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 120ms var(--ease-out), transform 120ms var(--ease-out);
+}
+.cleve-board-card:hover {
+  border-color: var(--clay-solid);
+  transform: translateY(-1px);
+}
+.cleve-board-card-title {
+  font-size: 13.5px;
+  font-weight: 550;
+  color: var(--cleve-ink);
+  line-height: 1.35;
+}
+.cleve-board-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+
+/* Database Calendar */
+.cleve-cal-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.cleve-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  border: 1px solid var(--cleve-border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--cleve-paper);
+}
+.cleve-cal-dow {
+  padding: 7px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--cleve-ink-muted);
+  background: var(--cleve-sidebar);
+  border-bottom: 1px solid var(--cleve-border);
+  border-right: 1px solid var(--cleve-border);
+}
+.cleve-cal-dow:nth-child(7n) {
+  border-right: none;
+}
+.cleve-cal-cell {
+  min-height: 92px;
+  padding: 6px;
+  border-bottom: 1px solid var(--cleve-border);
+  border-right: 1px solid var(--cleve-border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cleve-cal-cell:nth-child(7n) {
+  border-right: none;
+}
+.cleve-cal-cell.other-month {
+  background: var(--cleve-canvas);
+  opacity: 0.55;
+}
+.cleve-cal-day {
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--cleve-ink-muted);
+}
+.cleve-cal-day.today {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--clay-solid);
+  color: #ffffff;
+}
+.cleve-cal-event {
+  width: 100%;
+  text-align: left;
+  padding: 3px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--clay-border);
+  background: var(--clay-bg);
+  color: var(--cleve-ink);
+  font-size: 11.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cleve-cal-event:hover {
+  filter: brightness(0.95);
+}
+
+/* ---------- Right Inspector Drawer (Outline + Comments) ---------- */
+.cleve-inspector {
+  width: 288px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--cleve-sidebar);
+  border-left: 1px solid var(--cleve-border);
+  overflow: hidden;
+  z-index: 20;
+}
+.cleve-inspector.drawer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: min(308px, 88vw);
+  box-shadow: var(--shadow-popover);
+}
+.cleve-inspector-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--cleve-border);
+}
+.cleve-inspector-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px;
+}
+
+.cleve-outline-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--cleve-ink-2);
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cleve-outline-item:hover {
+  background: var(--cleve-hover);
+  color: var(--cleve-ink);
+}
+.cleve-outline-item.active {
+  background: var(--clay-bg);
+  color: var(--clay-fg);
+  font-weight: 550;
+}
+
+.cleve-comment-card {
+  padding: 11px;
+  border-radius: 9px;
+  background: var(--cleve-paper);
+  border: 1px solid var(--cleve-border);
+  margin-bottom: 10px;
+}
+.cleve-comment-card.active {
+  border-color: var(--clay-solid);
+}
+.cleve-comment-quote {
+  font-size: 12px;
+  padding: 4px 8px;
+  margin-bottom: 8px;
+  border-radius: 5px;
+  background: var(--pollen-bg);
+  color: var(--pollen-fg);
+  border-left: 2.5px solid var(--pollen-fg);
+  font-style: italic;
+}
+.cleve-comment-msg {
+  font-size: 12.5px;
+  line-height: 1.48;
+  margin-bottom: 7px;
+}
+.cleve-comment-author {
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--cleve-ink);
+  margin-right: 6px;
+}
+.cleve-comment-time {
+  font-size: 11px;
+  color: var(--cleve-ink-subtle);
+}
+
+/* ---------- Bottom Antigravity Knowledge Work Bar ---------- */
+.cleve-bottom-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--cleve-sidebar);
+  border-top: 1px solid var(--cleve-border);
+  flex-shrink: 0;
+  z-index: 10;
+}
+.cleve-bottom-bar-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* ---------- Popover / Dropdown ---------- */
+.cleve-popover {
+  position: absolute;
+  z-index: 40;
+  min-width: 216px;
+  padding: 6px;
+  border-radius: var(--radius-md);
+  background: var(--cleve-popover);
+  border: 1px solid var(--cleve-border-strong);
+  box-shadow: var(--shadow-popover);
+}
+.cleve-popover-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cleve-ink-2);
+  font-size: 12.5px;
+  text-align: left;
+}
+.cleve-popover-item:hover {
+  background: var(--cleve-hover);
+  color: var(--cleve-ink);
+}
+.cleve-popover-item.active {
+  background: var(--cleve-selected);
+  color: var(--cleve-ink);
+  font-weight: 550;
+}
+
+/* ---------- Connect Cleve First-Run View ---------- */
+.cleve-auth-screen {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100%;
+  padding: 28px 20px;
+  background: var(--cleve-canvas);
+}
+.cleve-auth-card {
+  width: 100%;
+  max-width: 400px;
+  padding: 28px 26px;
+  border-radius: var(--radius-lg);
+  background: var(--cleve-paper);
+  border: 1px solid var(--cleve-border);
+  text-align: left;
+}
+.cleve-auth-title {
+  margin: 14px 0 6px;
+  font-size: 21px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--cleve-ink);
+}
+.cleve-auth-subtitle {
+  margin: 0 0 18px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--cleve-ink-muted);
+}
+.cleve-auth-features {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.cleve-auth-features li {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  font-size: 13px;
+  color: var(--cleve-ink-2);
+}
+
+/* ---------- Inline Chat Preview Card ---------- */
+.cleve-inline-card {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--cleve-border-strong);
+  background: var(--cleve-paper);
+  color: var(--cleve-ink);
+  overflow: hidden;
+  font-family: var(--font-ui);
+}
+.cleve-inline-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  background: var(--cleve-sidebar);
+  border-bottom: 1px solid var(--cleve-border);
+}
+.cleve-inline-body {
+  padding: 16px 18px;
+  position: relative;
+}
+.cleve-inline-body.collapsed {
+  max-height: 360px;
+  overflow: hidden;
+}
+.cleve-inline-fade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 76px;
+  background: linear-gradient(to bottom, transparent, var(--cleve-paper) 82%);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 10px;
+}
+.cleve-inline-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 14px;
+  background: var(--cleve-sidebar);
+  border-top: 1px solid var(--cleve-border);
+}
+
+/* ---------- Toast / Empty / Loading States ---------- */
+.cleve-toast {
+  position: fixed;
+  bottom: 58px;
+  right: 16px;
+  z-index: 60;
+  padding: 8px 13px;
+  border-radius: 8px;
+  background: var(--cleve-cta-bg);
+  color: var(--cleve-cta-fg);
+  font-size: 12.5px;
+  font-weight: 500;
+  box-shadow: var(--shadow-popover);
+}
+.cleve-toast.error {
+  background: var(--berry-fg);
+  color: #ffffff;
+}
+
+.cleve-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 48px 24px;
+  color: var(--cleve-ink-muted);
+  gap: 10px;
+}
+.cleve-empty-state h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--cleve-ink);
+}
+.cleve-empty-state p {
+  margin: 0;
+  max-width: 320px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.cleve-spinner {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid var(--cleve-border-strong);
+  border-top-color: var(--clay-solid);
+  animation: cleve-spin 0.7s linear infinite;
+}
+
+@keyframes cleve-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

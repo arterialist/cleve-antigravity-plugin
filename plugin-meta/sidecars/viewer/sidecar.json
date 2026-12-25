@@ -1,0 +1,18 @@
+{
+  "command": "node",
+  "args": ["../../dist/sidecar.mjs"],
+  "restart_policy": "always",
+  "display_name": "Cleve Reader",
+  "description": "Opens Cleve documents, databases, and Cleve links from the current conversation directly in the right side pane.",
+  "has_web_ui": true,
+  "ui_config": {
+    "display_name": "Cleve Reader",
+    "views": [
+      {
+        "path": "/",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE",
+        "title": "Cleve Reader"
+      }
+    ]
+  }
+}
