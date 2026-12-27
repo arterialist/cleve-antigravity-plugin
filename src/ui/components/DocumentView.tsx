@@ -21,6 +21,7 @@ import {
   toggleMarkdownTaskAtIndex,
   type HeadingItem,
 } from '../lib/cleveMarkdown';
+import { adjustSelectionForRemoteUpdate } from '../../shared/merge';
 import type { CleveThemeMode } from '../lib/cleveTheme';
 import { CleveHtmlBlock } from './CleveHtmlBlock';
 import { MermaidBlock } from './MermaidBlock';
@@ -40,10 +41,16 @@ interface DocumentViewProps {
   canAttachContext: boolean;
   activeThreadId: string | null;
   highlightQuote?: string | null;
+  autoSavePaused?: boolean;
   onHeadingsChange: (headings: HeadingItem[]) => void;
   onActiveHeadingChange: (id: string | null) => void;
   onDirtyChange: (dirty: boolean) => void;
-  onSaveNote: (title: string, content: string) => Promise<void>;
+  onDraftChange?: (draft: { title: string; content: string }) => void;
+  onSaveNote: (
+    title: string,
+    content: string,
+    opts?: { force?: boolean },
+  ) => Promise<boolean | void>;
   onUpdateProperty: (name: string, value: ClevePropertyValue) => Promise<void>;
   onUpdateHtmlBlock: (
     block: { blockId?: string; index: number; title?: string },
@@ -69,9 +76,11 @@ export const DocumentView: React.FC<DocumentViewProps> = ({
   canAttachContext,
   activeThreadId,
   highlightQuote,
+  autoSavePaused = false,
   onHeadingsChange,
   onActiveHeadingChange,
   onDirtyChange,
+  onDraftChange,
   onSaveNote,
   onUpdateProperty,
   onUpdateHtmlBlock,
@@ -89,19 +98,45 @@ export const DocumentView: React.FC<DocumentViewProps> = ({
   const [selectedText, setSelectedText] = useState<string>('');
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const noteIdRef = useRef(note._id);
+  const prevDraftContentRef = useRef(note.content);
 
   // Sync drafts when switching notes or when server updates note externally
+  // Preserves textarea caret & scroll offset when a live remote edit lands in place.
   useEffect(() => {
     const isNewNote = noteIdRef.current !== note._id;
     noteIdRef.current = note._id;
     if (isNewNote || !saving) {
+      const ta = textareaRef.current;
+      const isFocused = !isNewNote && ta !== null && document.activeElement === ta;
+      const prevText = prevDraftContentRef.current;
+      const prevStart = ta?.selectionStart ?? 0;
+      const prevEnd = ta?.selectionEnd ?? 0;
+      const prevScrollTop = ta?.scrollTop ?? 0;
+
       setDraftTitle(note.title);
       setDraftContent(note.content);
+      prevDraftContentRef.current = note.content;
       setSelectedText('');
+
+      if (isFocused && ta && prevText !== note.content) {
+        const nextSel = adjustSelectionForRemoteUpdate(prevText, note.content, prevStart, prevEnd);
+        window.requestAnimationFrame(() => {
+          if (textareaRef.current === ta && document.activeElement === ta) {
+            ta.setSelectionRange(nextSel.start, nextSel.end);
+            ta.scrollTop = prevScrollTop;
+          }
+        });
+      }
     }
   }, [note._id, note.title, note.content]);
+
+  useEffect(() => {
+    prevDraftContentRef.current = draftContent;
+    onDraftChange?.({ title: draftTitle, content: draftContent });
+  }, [draftTitle, draftContent, onDraftChange]);
 
   const isDirty = draftTitle !== note.title || draftContent !== note.content;
 
@@ -119,8 +154,10 @@ export const DocumentView: React.FC<DocumentViewProps> = ({
       }
       setSaving(true);
       try {
-        await onSaveNote(titleToSave, contentToSave);
-        setLastSavedAt(Date.now());
+        const result = await onSaveNote(titleToSave, contentToSave);
+        if (result !== false) {
+          setLastSavedAt(Date.now());
+        }
       } finally {
         setSaving(false);
       }
@@ -128,9 +165,9 @@ export const DocumentView: React.FC<DocumentViewProps> = ({
     [onSaveNote],
   );
 
-  // Debounced auto-save for eager persistence (Antigravity sends no ui/resource-teardown)
+  // Debounced auto-save for eager persistence (paused automatically if a remote conflict is active!)
   useEffect(() => {
-    if (!isDirty) return;
+    if (!isDirty || autoSavePaused) return;
     if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current);
     }
@@ -143,7 +180,7 @@ export const DocumentView: React.FC<DocumentViewProps> = ({
         window.clearTimeout(saveTimerRef.current);
       }
     };
-  }, [draftTitle, draftContent, isDirty, commitSave]);
+  }, [draftTitle, draftContent, isDirty, autoSavePaused, commitSave]);
 
   // Cmd/Ctrl+S immediate save
   useEffect(() => {
@@ -476,18 +513,21 @@ export const DocumentView: React.FC<DocumentViewProps> = ({
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--cleve-ink-muted)' }}>
           <Code size={13} />
           <span>Cleve Markdown</span>
-          {isDirty && (
+          {autoSavePaused ? (
+            <span className="cleve-badge" style={{ background: 'var(--pollen-bg)', color: 'var(--pollen-fg)' }}>
+              Auto-save paused (remote change)
+            </span>
+          ) : isDirty ? (
             <span className="cleve-badge cleve-badge-clay">Unsaved changes</span>
-          )}
-          {!isDirty && lastSavedAt && (
+          ) : lastSavedAt ? (
             <span style={{ color: 'var(--moss-fg)' }}>Synced</span>
-          )}
+          ) : null}
         </div>
         <button
           type="button"
           className="cleve-btn cleve-btn-primary"
           style={{ minHeight: 26, fontSize: 12 }}
-          disabled={!isDirty || saving}
+          disabled={!isDirty || saving || autoSavePaused}
           onClick={() => void commitSave(draftTitle, draftContent)}
         >
           <Save size={12} />
@@ -513,6 +553,7 @@ export const DocumentView: React.FC<DocumentViewProps> = ({
       />
 
       <textarea
+        ref={textareaRef}
         className="cleve-editor-textarea"
         value={draftContent}
         placeholder="Write in Cleve Markdown (# Headings, > [!TIP] callouts, ==highlights==, [[Links|/notes/id]], $$math$$)…"

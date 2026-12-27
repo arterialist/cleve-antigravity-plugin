@@ -343,7 +343,7 @@ export const APP_ONLY_TOOLS: McpToolDefinition[] = [
   },
   {
     name: APP_TOOLS.SAVE_NOTE,
-    description: "Save edits to a Cleve note (eager persistence).",
+    description: "Save edits to a Cleve note with optimistic concurrency check and 3-way merge protection.",
     inputSchema: {
       type: "object",
       properties: {
@@ -353,6 +353,10 @@ export const APP_ONLY_TOOLS: McpToolDefinition[] = [
         folderId: { anyOf: [{ type: "string" }, { type: "null" }] },
         isPinned: { type: "boolean" },
         organization: { type: "string" },
+        baseContent: { type: "string" },
+        baseTitle: { type: "string" },
+        expectedUpdatedAt: { type: "number" },
+        force: { type: "boolean" },
       },
       required: ["noteId"],
     },

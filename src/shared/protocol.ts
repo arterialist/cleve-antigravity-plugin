@@ -28,7 +28,8 @@ export type CleveErrorCode =
   | "NETWORK_ERROR"
   | "INVALID_ARGUMENT"
   | "AUTH_IN_PROGRESS"
-  | "AUTH_FAILED";
+  | "AUTH_FAILED"
+  | "CONFLICT";
 
 export interface CleveToolError {
   code: CleveErrorCode;
@@ -418,13 +419,31 @@ export interface AppToolMap {
       folderId?: string | null;
       isPinned?: boolean;
       organization?: string;
+      /** Exact server content this local edit started from (enables 3-way merge & conflict guard). */
+      baseContent?: string;
+      /** Exact server title this local edit started from. */
+      baseTitle?: string;
+      /** Last known server updatedAt timestamp (ms). */
+      expectedUpdatedAt?: number;
+      /** Explicit user override to overwrite remote changes after reviewing a conflict. */
+      force?: boolean;
     };
-    result: AppToolResult<{
-      noteId: string;
-      note?: CleveNoteDetail;
-      updatedAt: number;
-      rawText?: string;
-    }>;
+    result:
+      | {
+          ok: true;
+          noteId: string;
+          note?: CleveNoteDetail;
+          updatedAt: number;
+          merged?: boolean;
+          rawText?: string;
+        }
+      | {
+          ok: false;
+          error: CleveToolError;
+          conflict?: {
+            remoteNote: CleveNoteDetail;
+          };
+        };
   };
   app_replace_in_note: {
     args: {

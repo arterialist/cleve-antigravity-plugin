@@ -39,6 +39,7 @@ import {
 } from "./normalize.ts";
 import { ALL_TOOLS, RESOURCE_META } from "./tools.ts";
 import { UiStateStore } from "./ui-state.ts";
+import { mergeThreeWay } from "../shared/merge.ts";
 
 export interface CleveServerOptions {
   dataDir: string;
@@ -980,8 +981,8 @@ async function handleAppSaveNote(
   cleve: CleveUpstreamClient,
 ) {
   const noteId = requireString(args.noteId, "noteId");
-  const title = optionalString(args.title);
-  const content = typeof args.content === "string" ? args.content : undefined;
+  let title = optionalString(args.title);
+  let content = typeof args.content === "string" ? args.content : undefined;
   const folderId =
     args.folderId === null
       ? null
@@ -990,6 +991,65 @@ async function handleAppSaveNote(
         : undefined;
   const isPinned = typeof args.isPinned === "boolean" ? args.isPinned : undefined;
   const organization = optionalString(args.organization);
+  const baseContent = typeof args.baseContent === "string" ? args.baseContent : undefined;
+  const baseTitle = typeof args.baseTitle === "string" ? args.baseTitle : undefined;
+  const expectedUpdatedAt =
+    typeof args.expectedUpdatedAt === "number" ? args.expectedUpdatedAt : undefined;
+  const force = args.force === true;
+
+  let merged = false;
+
+  // Optimistic concurrency guard + conservative 3-way merge:
+  // Before calling cleve_edit_note (full-doc replace), verify whether Cleve changed
+  // concurrently (by a teammate in the Cleve web app or by Antigravity MCP).
+  if (!force && content !== undefined && (baseContent !== undefined || expectedUpdatedAt !== undefined)) {
+    const latestRes = await cleve.callCleve("cleve_read_note", { noteId, organization });
+    const remoteNote = normalizeNoteDetail(latestRes.data, noteId);
+
+    if (remoteNote) {
+      const remoteContentChanged =
+        baseContent !== undefined
+          ? remoteNote.content !== baseContent
+          : expectedUpdatedAt !== undefined &&
+            typeof remoteNote.updatedAt === "number" &&
+            remoteNote.updatedAt !== expectedUpdatedAt;
+
+      const remoteTitleChanged =
+        baseTitle !== undefined && remoteNote.title !== baseTitle;
+      const localTitleChanged =
+        baseTitle !== undefined && title !== undefined && title !== baseTitle;
+
+      if (remoteContentChanged || remoteTitleChanged) {
+        // Resolve title cleanly if only one side edited it; conflict if both changed differently.
+        let resolvedTitle = title;
+        let titleConflict = false;
+        if (remoteTitleChanged && localTitleChanged && title !== remoteNote.title) {
+          titleConflict = true;
+        } else if (remoteTitleChanged && !localTitleChanged) {
+          resolvedTitle = remoteNote.title;
+        }
+
+        if (titleConflict || baseContent === undefined) {
+          return appConflict(
+            "This document was modified in Cleve while you were editing. Review the diff before saving.",
+            remoteNote,
+          );
+        }
+
+        const mergeResult = mergeThreeWay(baseContent, content, remoteNote.content);
+        if (mergeResult.conflict) {
+          return appConflict(
+            "Overlapping edits detected with a newer version in Cleve. Review the diff before saving.",
+            remoteNote,
+          );
+        }
+
+        content = mergeResult.merged;
+        title = resolvedTitle;
+        merged = mergeResult.hadRemoteChanges || remoteTitleChanged;
+      }
+    }
+  }
 
   const res = await cleve.callCleve("cleve_edit_note", {
     noteId,
@@ -1001,10 +1061,21 @@ async function handleAppSaveNote(
   });
 
   const maybeNote = normalizeNoteDetail(res.data, noteId);
+  const updatedAt = maybeNote?.updatedAt ?? Date.now();
   return appOk({
     noteId,
-    ...(maybeNote ? { note: maybeNote } : {}),
-    updatedAt: Date.now(),
+    ...(maybeNote
+      ? {
+          note: {
+            ...maybeNote,
+            ...(title !== undefined ? { title } : {}),
+            ...(content !== undefined ? { content } : {}),
+            updatedAt,
+          },
+        }
+      : {}),
+    updatedAt,
+    ...(merged ? { merged: true as const } : {}),
     rawText: res.text,
   });
 }
@@ -1050,6 +1121,18 @@ function appErr(
   const result: AppToolResult<never> = {
     ok: false,
     error: { code, message, ...(details ? { details } : {}) },
+  };
+  return {
+    content: [{ type: "text", text: JSON.stringify(result) }],
+    structuredContent: result,
+  };
+}
+
+function appConflict(message: string, remoteNote: CleveNoteDetail) {
+  const result = {
+    ok: false as const,
+    error: { code: "CONFLICT" as const, message },
+    conflict: { remoteNote },
   };
   return {
     content: [{ type: "text", text: JSON.stringify(result) }],

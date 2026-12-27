@@ -453,16 +453,52 @@ a:focus-visible,
 
 .cleve-remote-banner {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 7px 14px;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 14px;
   background: var(--pollen-bg);
   color: var(--pollen-fg);
   border-bottom: 1px solid var(--cleve-border);
   font-size: 12.5px;
   font-weight: 500;
   flex-shrink: 0;
+}
+
+.cleve-remote-banner-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.cleve-conflict-diff {
+  max-height: 220px;
+  overflow: auto;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--cleve-border-strong);
+  background: var(--cleve-paper);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--cleve-ink);
+}
+
+.cleve-diff-line {
+  padding: 1px 10px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.cleve-diff-line.removed {
+  background: var(--berry-bg);
+  color: var(--berry-fg);
+}
+.cleve-diff-line.added {
+  background: var(--moss-bg);
+  color: var(--moss-fg);
+}
+.cleve-diff-line.same {
+  color: var(--cleve-ink-muted);
 }
 
 .cleve-backdrop {

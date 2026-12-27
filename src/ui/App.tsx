@@ -45,6 +45,7 @@ import {
   type CleveMcpBridge,
   type HostCapabilitiesSummary,
 } from './lib/mcpBridge';
+import { computeCompactDiff, mergeThreeWay } from '../shared/merge';
 import type { CleveStyleVariant, CleveThemeMode } from './lib/cleveTheme';
 import type { HeadingItem } from './lib/cleveMarkdown';
 import { CleveLogo } from './components/CleveLogo';
@@ -211,6 +212,7 @@ export const App: React.FC = () => {
   const [liveSyncEnabled, setLiveSyncEnabled] = useState(true);
   const [revalidating, setRevalidating] = useState(false);
   const [remoteUpdatePending, setRemoteUpdatePending] = useState<CachedNoteEntry | null>(null);
+  const [showConflictDiff, setShowConflictDiff] = useState(false);
 
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
@@ -231,6 +233,8 @@ export const App: React.FC = () => {
   const prefsTimerRef = useRef<number | null>(null);
   const lastFocusSyncRef = useRef(0);
   const syncInFlightRef = useRef(false);
+  const saveInFlightRef = useRef(false);
+  const lastDraftRef = useRef<{ title: string; content: string }>({ title: '', content: '' });
 
   // Latest state refs for real-time polling without tearing down intervals on edits
   const activeCanvasRef = useRef(activeCanvas);
@@ -438,6 +442,7 @@ export const App: React.FC = () => {
         setActiveCanvas({ kind: 'note', id: noteId });
         setActiveThreadId(null);
         setRemoteUpdatePending(null);
+        setShowConflictDiff(false);
         setHighlightQuote(opts?.highlightQuote ?? null);
         if (opts?.mode) setDocMode(opts.mode);
 
@@ -502,18 +507,40 @@ export const App: React.FC = () => {
 
       // During silent real-time sync, avoid re-rendering if nothing changed, and never clobber unsaved edits
       if (opts?.silent) {
+        if (saveInFlightRef.current) return;
         const cur = currentNoteRef.current;
         if (!cur || cur._id !== res.note._id) return;
         const changed = hasNoteChanged(cur, res.note, commentsRef.current, freshEntry.comments);
         if (!changed) return;
-        if (noteDirtyRef.current) {
-          setRemoteUpdatePending(freshEntry);
-          return;
-        }
-        setCurrentNote(res.note);
-        if (res.databaseProperties) setCurrentNoteDbProps(res.databaseProperties);
+
+        // Comments & anchors never conflict with local body typing — always sync them live!
         setComments(freshEntry.comments);
         setAnchors(freshEntry.anchors);
+        if (res.databaseProperties) setCurrentNoteDbProps(res.databaseProperties);
+
+        const bodyOrTitleChanged =
+          cur.content !== res.note.content || cur.title !== res.note.title;
+
+        if (noteDirtyRef.current) {
+          if (bodyOrTitleChanged) {
+            setRemoteUpdatePending(freshEntry);
+          } else {
+            // Only properties/pin/metadata changed remotely while user is editing body — merge metadata safely
+            setCurrentNote((prev) =>
+              prev && prev._id === res.note._id
+                ? {
+                    ...prev,
+                    isPinned: res.note.isPinned,
+                    properties: res.note.properties,
+                    updatedAt: res.note.updatedAt,
+                  }
+                : prev,
+            );
+          }
+          return;
+        }
+
+        setCurrentNote(res.note);
         setTabs((prev) =>
           prev.map((t) =>
             t.kind === 'note' && t.id === res.note._id
@@ -609,6 +636,7 @@ export const App: React.FC = () => {
       });
 
       if (opts?.silent) {
+        if (saveInFlightRef.current) return;
         const cur = currentDbRef.current;
         if (!cur || cur.folderId !== res.database.folderId) return;
         if (!hasDatabaseChanged(cur, res.database)) return;
@@ -756,7 +784,7 @@ export const App: React.FC = () => {
 
   // Silent real-time refresh for the active document/database
   const syncActiveCanvasSilently = useCallback(async () => {
-    if (syncInFlightRef.current) return;
+    if (syncInFlightRef.current || saveInFlightRef.current) return;
     if (authStateRef.current !== 'authenticated') return;
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     const canvas = activeCanvasRef.current;
@@ -1145,72 +1173,131 @@ export const App: React.FC = () => {
     showToast(`Created folder "${name}"`);
   };
 
-  const handleSaveNote = async (title: string, content: string) => {
+  const handleSaveNote = async (
+    title: string,
+    content: string,
+    opts?: {
+      force?: boolean;
+      baseOverride?: { content: string; title: string; updatedAt?: number };
+    },
+  ): Promise<boolean> => {
     const bridge = bridgeRef.current;
-    if (!bridge || !currentNote) return;
-    const res = await bridge.callTool(APP_TOOLS.SAVE_NOTE, {
-      noteId: currentNote._id,
-      title,
-      content,
-    });
-    if (!res.ok) {
-      showToast(res.error.message || 'Failed to save note', true);
-      return;
-    }
-    const updatedNote: CleveNoteDetail = {
-      ...currentNote,
-      ...(res.note ?? {}),
-      title,
-      content,
-      updatedAt: res.updatedAt || Date.now(),
-    };
-    setCurrentNote(updatedNote);
-    setNoteDirty(false);
-    putNoteCache(updatedNote._id, {
-      note: updatedNote,
-      databaseProperties: currentNoteDbProps,
-      comments: commentsRef.current,
-      anchors,
-      fetchedAt: Date.now(),
-    });
-    setRecentNotes((prev) =>
-      prev.map((n) => (n._id === updatedNote._id ? { ...n, title } : n)),
-    );
-    setTabs((prev) =>
-      prev.map((t) => (t.kind === 'note' && t.id === updatedNote._id ? { ...t, title } : t)),
-    );
-  };
+    const baseNote = currentNoteRef.current;
+    if (!bridge || !baseNote) return false;
 
-  const handleUpdateNoteProperty = async (name: string, value: ClevePropertyValue) => {
-    const bridge = bridgeRef.current;
-    if (!bridge || !currentNote) return;
-    const res = await bridge.callTool(APP_TOOLS.SET_DOC_PROPERTIES, {
-      noteIds: [currentNote._id],
-      values: [{ name, value }],
-    });
-    if (!res.ok) {
-      showToast(res.error.message || 'Could not update property', true);
-      return;
-    }
-    setCurrentNote((prev) => {
-      if (!prev) return prev;
-      const updated = {
-        ...prev,
-        properties: {
-          ...(prev.properties ?? {}),
-          [name]: value,
-        },
+    const effectiveBaseContent = opts?.baseOverride?.content ?? baseNote.content;
+    const effectiveBaseTitle = opts?.baseOverride?.title ?? baseNote.title;
+    const effectiveUpdatedAt = opts?.baseOverride?.updatedAt ?? baseNote.updatedAt;
+
+    // Invalidate any in-flight background polls so stale pre-save snapshots cannot snap the view back
+    saveInFlightRef.current = true;
+    canvasReqSeqRef.current += 1;
+
+    try {
+      const res = await bridge.callTool(APP_TOOLS.SAVE_NOTE, {
+        noteId: baseNote._id,
+        title,
+        content,
+        baseContent: effectiveBaseContent,
+        baseTitle: effectiveBaseTitle,
+        ...(typeof effectiveUpdatedAt === 'number'
+          ? { expectedUpdatedAt: effectiveUpdatedAt }
+          : {}),
+        ...(opts?.force ? { force: true } : {}),
+      });
+
+      if (!res.ok) {
+        if (res.error.code === 'CONFLICT' && res.conflict?.remoteNote) {
+          setRemoteUpdatePending({
+            note: res.conflict.remoteNote,
+            databaseProperties: currentNoteDbProps,
+            comments: commentsRef.current,
+            anchors,
+            fetchedAt: Date.now(),
+          });
+          setShowConflictDiff(true);
+          showToast('Remote changes detected in Cleve — review before saving', true);
+          return false;
+        }
+        showToast(res.error.message || 'Failed to save note', true);
+        return false;
+      }
+
+      const finalTitle = res.note?.title ?? title;
+      const finalContent = res.note?.content ?? content;
+      const updatedNote: CleveNoteDetail = {
+        ...baseNote,
+        ...(res.note ?? {}),
+        title: finalTitle,
+        content: finalContent,
+        updatedAt: res.updatedAt || Date.now(),
       };
-      putNoteCache(updated._id, {
-        note: updated,
+      setCurrentNote(updatedNote);
+      setNoteDirty(false);
+      setRemoteUpdatePending(null);
+      setShowConflictDiff(false);
+      putNoteCache(updatedNote._id, {
+        note: updatedNote,
         databaseProperties: currentNoteDbProps,
         comments: commentsRef.current,
         anchors,
         fetchedAt: Date.now(),
       });
-      return updated;
-    });
-    showToast(`Updated ${name}`);
+      setRecentNotes((prev) =>
+        prev.map((n) => (n._id === updatedNote._id ? { ...n, title: finalTitle } : n)),
+      );
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.kind === 'note' && t.id === updatedNote._id ? { ...t, title: finalTitle } : t,
+        ),
+      );
+      if (res.merged) {
+        showToast('Saved & merged live changes from Cleve');
+      }
+      return true;
+    } finally {
+      canvasReqSeqRef.current += 1;
+      saveInFlightRef.current = false;
+    }
+  };
+
+  const handleUpdateNoteProperty = async (name: string, value: ClevePropertyValue) => {
+    const bridge = bridgeRef.current;
+    if (!bridge || !currentNote) return;
+    saveInFlightRef.current = true;
+    canvasReqSeqRef.current += 1;
+    try {
+      const res = await bridge.callTool(APP_TOOLS.SET_DOC_PROPERTIES, {
+        noteIds: [currentNote._id],
+        values: [{ name, value }],
+      });
+      if (!res.ok) {
+        showToast(res.error.message || 'Could not update property', true);
+        return;
+      }
+      setCurrentNote((prev) => {
+        if (!prev) return prev;
+        const updated = {
+          ...prev,
+          properties: {
+            ...(prev.properties ?? {}),
+            [name]: value,
+          },
+        };
+        putNoteCache(updated._id, {
+          note: updated,
+          databaseProperties: currentNoteDbProps,
+          comments: commentsRef.current,
+          anchors,
+          fetchedAt: Date.now(),
+        });
+        return updated;
+      });
+      showToast(`Updated ${name}`);
+    } finally {
+      canvasReqSeqRef.current += 1;
+      saveInFlightRef.current = false;
+    }
   };
 
   const handleUpdateHtmlBlock = async (
@@ -1219,15 +1306,22 @@ export const App: React.FC = () => {
   ) => {
     const bridge = bridgeRef.current;
     if (!bridge || !currentNote) return;
-    const res = await bridge.callTool(APP_TOOLS.UPDATE_HTML_BLOCK, {
-      noteId: currentNote._id,
-      html: nextHtml,
-      ...(block.blockId ? { blockId: block.blockId } : { index: block.index }),
-      ...(block.title ? { title: block.title } : {}),
-    });
-    if (!res.ok) {
-      showToast(res.error.message || 'Failed to save HTML block', true);
-      return;
+    saveInFlightRef.current = true;
+    canvasReqSeqRef.current += 1;
+    try {
+      const res = await bridge.callTool(APP_TOOLS.UPDATE_HTML_BLOCK, {
+        noteId: currentNote._id,
+        html: nextHtml,
+        ...(block.blockId ? { blockId: block.blockId } : { index: block.index }),
+        ...(block.title ? { title: block.title } : {}),
+      });
+      if (!res.ok) {
+        showToast(res.error.message || 'Failed to save HTML block', true);
+        return;
+      }
+    } finally {
+      canvasReqSeqRef.current += 1;
+      saveInFlightRef.current = false;
     }
     // Reload note so markdown stays in sync with Cleve server
     await loadNote(currentNote._id, { titleHint: currentNote.title });
@@ -1238,19 +1332,26 @@ export const App: React.FC = () => {
     const bridge = bridgeRef.current;
     if (!bridge || !currentNote) return;
     const nextPinned = !currentNote.isPinned;
-    const res = await bridge.callTool(APP_TOOLS.PIN_NOTE, {
-      noteId: currentNote._id,
-      pinned: nextPinned,
-    });
-    if (!res.ok) {
-      showToast(res.error.message || 'Could not update pin', true);
-      return;
+    saveInFlightRef.current = true;
+    canvasReqSeqRef.current += 1;
+    try {
+      const res = await bridge.callTool(APP_TOOLS.PIN_NOTE, {
+        noteId: currentNote._id,
+        pinned: nextPinned,
+      });
+      if (!res.ok) {
+        showToast(res.error.message || 'Could not update pin', true);
+        return;
+      }
+      setCurrentNote((prev) => (prev ? { ...prev, isPinned: nextPinned } : prev));
+      setRecentNotes((prev) =>
+        prev.map((n) => (n._id === currentNote._id ? { ...n, isPinned: nextPinned } : n)),
+      );
+      showToast(nextPinned ? 'Pinned document' : 'Unpinned document');
+    } finally {
+      canvasReqSeqRef.current += 1;
+      saveInFlightRef.current = false;
     }
-    setCurrentNote((prev) => (prev ? { ...prev, isPinned: nextPinned } : prev));
-    setRecentNotes((prev) =>
-      prev.map((n) => (n._id === currentNote._id ? { ...n, isPinned: nextPinned } : n)),
-    );
-    showToast(nextPinned ? 'Pinned document' : 'Unpinned document');
   };
 
   const handleDeleteCurrentNote = async () => {
@@ -1284,26 +1385,34 @@ export const App: React.FC = () => {
   ) => {
     const bridge = bridgeRef.current;
     if (!bridge || !currentDb) return;
-    const res = await bridge.callTool(APP_TOOLS.SET_DOC_PROPERTIES, {
-      noteIds: [noteId],
-      values: [{ name: propName, value }],
-    });
-    if (!res.ok) {
-      showToast(res.error.message || 'Could not update row property', true);
-      return;
+    saveInFlightRef.current = true;
+    canvasReqSeqRef.current += 1;
+    try {
+      const res = await bridge.callTool(APP_TOOLS.SET_DOC_PROPERTIES, {
+        noteIds: [noteId],
+        values: [{ name: propName, value }],
+      });
+      if (!res.ok) {
+        showToast(res.error.message || 'Could not update row property', true);
+        return;
+      }
+      setCurrentDb((prev) => {
+        if (!prev) return prev;
+        const nextDb = {
+          ...prev,
+          rows: prev.rows.map((row) =>
+            row.noteId === noteId
+              ? { ...row, values: { ...row.values, [propName]: value } }
+              : row,
+          ),
+        };
+        putDbCache(nextDb.folderId, { database: nextDb, fetchedAt: Date.now() });
+        return nextDb;
+      });
+    } finally {
+      canvasReqSeqRef.current += 1;
+      saveInFlightRef.current = false;
     }
-    setCurrentDb((prev) =>
-      prev
-        ? {
-            ...prev,
-            rows: prev.rows.map((row) =>
-              row.noteId === noteId
-                ? { ...row, values: { ...row.values, [propName]: value } }
-                : row,
-            ),
-          }
-        : prev,
-    );
   };
 
   const handleAddDatabaseEntry = async (
@@ -2161,39 +2270,112 @@ export const App: React.FC = () => {
           {/* Subtle hairline revalidation bar (zero flicker while switching cached docs) */}
           <div className={`cleve-sync-bar${revalidating ? ' active' : ''}`} aria-hidden="true" />
 
-          {/* Non-destructive remote update banner when doc changes in Cleve mid-edit */}
-          {remoteUpdatePending && activeCanvas.kind === 'note' && (
-            <div className="cleve-remote-banner" role="status">
-              <span>This document was updated in Cleve while you have unsaved edits.</span>
-              <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                <button
-                  type="button"
-                  className="cleve-btn cleve-btn-primary"
-                  style={{ minHeight: 24, padding: '2px 8px', fontSize: 11.5 }}
-                  onClick={() => {
-                    const next = remoteUpdatePending;
-                    setRemoteUpdatePending(null);
-                    setCurrentNote(next.note);
-                    if (next.databaseProperties) setCurrentNoteDbProps(next.databaseProperties);
-                    setComments(next.comments);
-                    setAnchors(next.anchors);
-                    setNoteDirty(false);
-                    showToast('Loaded latest version from Cleve');
-                  }}
-                >
-                  Reload Latest
-                </button>
-                <button
-                  type="button"
-                  className="cleve-btn"
-                  style={{ minHeight: 24, padding: '2px 7px', fontSize: 11.5 }}
-                  onClick={() => setRemoteUpdatePending(null)}
-                >
-                  Keep Mine
-                </button>
+          {/* Non-destructive remote update / collaborative conflict resolution banner */}
+          {remoteUpdatePending && activeCanvas.kind === 'note' && currentNote && (() => {
+            const draft = lastDraftRef.current;
+            const mergePreview = mergeThreeWay(
+              currentNote.content,
+              draft.content,
+              remoteUpdatePending.note.content,
+            );
+            const titleConflict =
+              draft.title !== currentNote.title &&
+              remoteUpdatePending.note.title !== currentNote.title &&
+              draft.title !== remoteUpdatePending.note.title;
+            const canCleanMerge = !mergePreview.conflict && !titleConflict;
+            const mergedTitle =
+              draft.title !== currentNote.title ? draft.title : remoteUpdatePending.note.title;
+            const diffLines = showConflictDiff
+              ? computeCompactDiff(draft.content, remoteUpdatePending.note.content)
+              : [];
+
+            return (
+              <div className="cleve-remote-banner" role="status">
+                <div className="cleve-remote-banner-row">
+                  <span>
+                    {canCleanMerge
+                      ? 'Updated in Cleve on different lines — auto-save paused (clean merge ready).'
+                      : 'Conflict: updated in Cleve on overlapping lines — auto-save paused to protect both edits.'}
+                  </span>
+                  <div style={{ display: 'flex', gap: 6, flexShrink: 0, flexWrap: 'wrap' }}>
+                    {canCleanMerge && (
+                      <button
+                        type="button"
+                        className="cleve-btn cleve-btn-primary"
+                        style={{ minHeight: 24, padding: '2px 8px', fontSize: 11.5 }}
+                        onClick={() => {
+                          void handleSaveNote(mergedTitle, mergePreview.merged, {
+                            baseOverride: {
+                              content: remoteUpdatePending.note.content,
+                              title: remoteUpdatePending.note.title,
+                              updatedAt:
+                                typeof remoteUpdatePending.note.updatedAt === 'number'
+                                  ? remoteUpdatePending.note.updatedAt
+                                  : undefined,
+                            },
+                          });
+                        }}
+                      >
+                        Merge &amp; Save
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="cleve-btn cleve-btn-outline"
+                      style={{ minHeight: 24, padding: '2px 8px', fontSize: 11.5 }}
+                      onClick={() => setShowConflictDiff((v) => !v)}
+                    >
+                      {showConflictDiff ? 'Hide Diff' : 'View Diff'}
+                    </button>
+                    <button
+                      type="button"
+                      className="cleve-btn cleve-btn-outline"
+                      style={{ minHeight: 24, padding: '2px 8px', fontSize: 11.5 }}
+                      onClick={() => {
+                        const next = remoteUpdatePending;
+                        setRemoteUpdatePending(null);
+                        setShowConflictDiff(false);
+                        setCurrentNote(next.note);
+                        if (next.databaseProperties) setCurrentNoteDbProps(next.databaseProperties);
+                        setComments(next.comments);
+                        setAnchors(next.anchors);
+                        setNoteDirty(false);
+                        showToast('Loaded latest version from Cleve');
+                      }}
+                    >
+                      Load Cleve Latest
+                    </button>
+                    <button
+                      type="button"
+                      className="cleve-btn"
+                      style={{ minHeight: 24, padding: '2px 7px', fontSize: 11.5 }}
+                      onClick={() => {
+                        void handleSaveNote(draft.title, draft.content, { force: true });
+                      }}
+                    >
+                      Keep Mine &amp; Save
+                    </button>
+                  </div>
+                </div>
+                {showConflictDiff && (
+                  <div className="cleve-conflict-diff" aria-label="Differences between your draft and Cleve">
+                    {diffLines.length === 0 ? (
+                      <div className="cleve-diff-line same">
+                        Title changed: “{draft.title}” → “{remoteUpdatePending.note.title}”
+                      </div>
+                    ) : (
+                      diffLines.map((line, i) => (
+                        <div key={i} className={`cleve-diff-line ${line.type}`}>
+                          {line.type === 'removed' ? '- ' : line.type === 'added' ? '+ ' : '  '}
+                          {line.text || ' '}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* Active Workspace Canvas */}
           {(bootstrapping && !currentNote && !currentDb) || loadingNote || loadingDb ? (
@@ -2214,9 +2396,13 @@ export const App: React.FC = () => {
               canAttachContext={capabilities.updateModelContext}
               activeThreadId={activeThreadId}
               highlightQuote={highlightQuote}
+              autoSavePaused={Boolean(remoteUpdatePending)}
               onHeadingsChange={setHeadings}
               onActiveHeadingChange={setActiveHeadingId}
               onDirtyChange={setNoteDirty}
+              onDraftChange={(d) => {
+                lastDraftRef.current = d;
+              }}
               onSaveNote={handleSaveNote}
               onUpdateProperty={handleUpdateNoteProperty}
               onUpdateHtmlBlock={handleUpdateHtmlBlock}

@@ -823,6 +823,144 @@ test("app_read_note caches database schema and skips cleve_view_note when there 
   }
 });
 
+test("mergeThreeWay merges disjoint edits cleanly and detects overlapping conflicts", async () => {
+  const { mergeThreeWay, computeCompactDiff, adjustSelectionForRemoteUpdate } = await import(
+    "../src/shared/merge.ts"
+  );
+
+  const base = ["# Doc", "", "## Intro", "Line A", "", "## Notes", "Line B"].join("\n");
+  const local = ["# Doc", "", "## Intro", "Line A (edited locally)", "", "## Notes", "Line B"].join("\n");
+  const remote = ["# Doc", "", "## Intro", "Line A", "", "## Notes", "Line B (edited in Cleve)"].join("\n");
+
+  const clean = mergeThreeWay(base, local, remote);
+  assert.equal(clean.conflict, false);
+  assert.equal(clean.hadRemoteChanges, true);
+  assert.ok(clean.merged.includes("Line A (edited locally)"));
+  assert.ok(clean.merged.includes("Line B (edited in Cleve)"));
+
+  // Overlapping edits on the same line must report conflict: true (never silent overwrite)
+  const conflictingRemote = [
+    "# Doc",
+    "",
+    "## Intro",
+    "Line A (edited by teammate)",
+    "",
+    "## Notes",
+    "Line B",
+  ].join("\n");
+  const conflict = mergeThreeWay(base, local, conflictingRemote);
+  assert.equal(conflict.conflict, true);
+
+  const diff = computeCompactDiff(local, conflictingRemote);
+  assert.ok(diff.some((d) => d.type === "removed" && d.text.includes("edited locally")));
+  assert.ok(diff.some((d) => d.type === "added" && d.text.includes("edited by teammate")));
+
+  // Cursor preservation when text is inserted earlier in the doc
+  const shifted = adjustSelectionForRemoteUpdate("hello world", "PREFIX hello world", 6, 11);
+  assert.deepEqual(shifted, { start: 13, end: 18 });
+});
+
+test("app_save_note performs 3-way merge on disjoint concurrent edits and blocks overlapping conflicts", async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), "cleve-collab-test-"));
+  const fakeHtmlPath = join(dataDir, "app.html");
+  await writeFile(fakeHtmlPath, "<html><body>ok</body></html>", "utf8");
+
+  let remoteDoc = {
+    _id: "n_collab",
+    title: "Team Spec",
+    content: "# Team Spec\n\nSection 1\n\nSection 2",
+    updatedAt: 1000,
+  };
+  let lastSavedPayload = null;
+
+  const fakeAuth = {
+    async isAuthenticated() { return true; },
+    async getStatus() { return { authenticated: true }; },
+    async dispose() {},
+  };
+  const fakeCleve = {
+    async reset() {},
+    async callCleve(toolName, args) {
+      if (toolName === "cleve_read_note") {
+        return { text: "", isError: false, data: { ...remoteDoc } };
+      }
+      if (toolName === "cleve_edit_note") {
+        lastSavedPayload = args;
+        remoteDoc = {
+          ...remoteDoc,
+          title: args.title ?? remoteDoc.title,
+          content: args.content ?? remoteDoc.content,
+          updatedAt: remoteDoc.updatedAt + 500,
+        };
+        return { text: "Saved", isError: false, data: { ...remoteDoc } };
+      }
+      throw new Error(`Unexpected call: ${toolName}`);
+    },
+  };
+
+  const { callTool, dispose } = createCleveMcpServer({
+    dataDir,
+    appHtmlPath: fakeHtmlPath,
+    auth: fakeAuth,
+    cleve: fakeCleve,
+  });
+
+  try {
+    const baseContent = remoteDoc.content;
+    // Teammate edits Section 2 in Cleve web app while user edits Section 1 in Antigravity
+    remoteDoc = { ...remoteDoc, content: "# Team Spec\n\nSection 1\n\nSection 2 (from Cleve)", updatedAt: 2000 };
+
+    const mergedRes = await callTool("app_save_note", {
+      noteId: "n_collab",
+      title: "Team Spec",
+      content: "# Team Spec\n\nSection 1 (from Antigravity)\n\nSection 2",
+      baseContent,
+      baseTitle: "Team Spec",
+      expectedUpdatedAt: 1000,
+    });
+    assert.equal(mergedRes.structuredContent.ok, true);
+    assert.equal(mergedRes.structuredContent.merged, true);
+    assert.ok(lastSavedPayload.content.includes("Section 1 (from Antigravity)"));
+    assert.ok(lastSavedPayload.content.includes("Section 2 (from Cleve)"));
+
+    // Now both sides edit Section 1 differently -> server MUST return CONFLICT and NOT call cleve_edit_note
+    const base2 = remoteDoc.content;
+    remoteDoc = {
+      ...remoteDoc,
+      content: "# Team Spec\n\nSection 1 (teammate rewrite)\n\nSection 2 (from Cleve)",
+      updatedAt: 3000,
+    };
+    lastSavedPayload = null;
+
+    const conflictRes = await callTool("app_save_note", {
+      noteId: "n_collab",
+      title: "Team Spec",
+      content: "# Team Spec\n\nSection 1 (my conflicting rewrite)\n\nSection 2 (from Cleve)",
+      baseContent: base2,
+      baseTitle: "Team Spec",
+      expectedUpdatedAt: 2500,
+    });
+    assert.equal(conflictRes.structuredContent.ok, false);
+    assert.equal(conflictRes.structuredContent.error.code, "CONFLICT");
+    assert.equal(conflictRes.structuredContent.conflict.remoteNote.content, remoteDoc.content);
+    assert.equal(lastSavedPayload, null);
+
+    // Explicit force: true overrides after user confirms
+    const forceRes = await callTool("app_save_note", {
+      noteId: "n_collab",
+      title: "Team Spec",
+      content: "# Team Spec\n\nSection 1 (my confirmed version)\n\nSection 2 (from Cleve)",
+      baseContent: base2,
+      force: true,
+    });
+    assert.equal(forceRes.structuredContent.ok, true);
+    assert.ok(lastSavedPayload.content.includes("my confirmed version"));
+  } finally {
+    await dispose();
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
