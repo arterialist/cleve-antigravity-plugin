@@ -11,6 +11,7 @@ import {
   FolderPlus,
   Link2,
   LogOut,
+  PanelLeftClose,
   Pin,
   Search,
   Sparkles,
@@ -27,7 +28,9 @@ import { CleveLogo } from './CleveLogo';
 interface SidebarProps {
   compact: boolean;
   isOpen: boolean;
+  collapsed: boolean;
   onClose: () => void;
+  onCollapseDesktop: () => void;
   organizations: CleveOrg[];
   selectedOrgId: string | null;
   onSwitchOrg: (orgId: string) => void;
@@ -41,6 +44,8 @@ interface SidebarProps {
   onSelectNote: (noteId: string, title?: string, folderId?: string | null) => void;
   onSelectDatabase: (folderId: string, name?: string) => void;
   onSelectChatFolder?: (folderId: string, name?: string) => void;
+  onPrefetchNote?: (noteId: string) => void;
+  onPrefetchDatabase?: (folderId: string) => void;
   onCreateNote: (folderId?: string) => void;
   onCreateFolder: (name: string) => Promise<void>;
   searchQuery: string;
@@ -89,7 +94,9 @@ function buildFolderTree(folders: CleveFolder[]): FolderTreeNode[] {
 export const Sidebar: React.FC<SidebarProps> = ({
   compact,
   isOpen,
+  collapsed,
   onClose,
+  onCollapseDesktop,
   organizations,
   selectedOrgId,
   onSwitchOrg,
@@ -103,6 +110,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectNote,
   onSelectDatabase,
   onSelectChatFolder,
+  onPrefetchNote,
+  onPrefetchDatabase,
   onCreateNote,
   onCreateFolder,
   searchQuery,
@@ -167,6 +176,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
           style={{ paddingLeft: 7 + depth * 14 }}
           role="button"
           tabIndex={0}
+          onMouseEnter={() => {
+            if (isDb) onPrefetchDatabase?.(folder._id);
+          }}
           onClick={() => {
             if (isDb) {
               onSelectDatabase(folder._id, folder.name);
@@ -242,6 +254,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     type="button"
                     className={`cleve-tree-row${isActive ? ' active' : ''}`}
                     style={{ paddingLeft: 26 + depth * 14 }}
+                    onMouseEnter={() => onPrefetchNote?.(note._id)}
                     onClick={() => {
                       onSelectNote(note._id, note.title, folder._id);
                       if (compact) onClose();
@@ -276,9 +289,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
     <>
       {compact && <div className="cleve-backdrop" onClick={onClose} aria-hidden="true" />}
       <aside
-        className={`cleve-sidebar${compact ? ' drawer' : ''}`}
+        className={`cleve-sidebar${compact ? ' drawer' : collapsed ? ' collapsed' : ''}`}
         aria-label="Cleve workspace navigation"
+        aria-hidden={!compact && collapsed}
       >
+        <div className="cleve-sidebar-inner">
         {/* Workspace / Organization Switcher */}
         <div className="cleve-sidebar-header" style={{ position: 'relative' }}>
           <button
@@ -294,7 +309,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             )}
           </button>
 
-          {compact && (
+          {compact ? (
             <button
               type="button"
               className="cleve-btn cleve-btn-icon"
@@ -302,6 +317,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={onClose}
             >
               <X size={15} />
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="cleve-btn cleve-btn-icon"
+              title="Collapse documents sidebar (⌘\)"
+              aria-label="Collapse documents sidebar"
+              onClick={onCollapseDesktop}
+            >
+              <PanelLeftClose size={15} />
             </button>
           )}
 
@@ -482,6 +507,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     key={note._id}
                     type="button"
                     className={`cleve-tree-row${isActive ? ' active' : ''}`}
+                    onMouseEnter={() => onPrefetchNote?.(note._id)}
                     onClick={() => {
                       onSelectNote(note._id, note.title, note.folderId);
                       if (compact) onClose();
@@ -533,6 +559,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         type="button"
                         className={`cleve-tree-row${isActive ? ' active' : ''}`}
                         title={link.url}
+                        onMouseEnter={() => {
+                          if (link.kind === 'note') onPrefetchNote?.(link.id);
+                          else if (isDb) onPrefetchDatabase?.(link.id);
+                        }}
                         onClick={() => {
                           if (link.kind === 'note') {
                             onSelectNote(link.id, label);
@@ -577,6 +607,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     key={note._id}
                     type="button"
                     className={`cleve-tree-row${isActive ? ' active' : ''}`}
+                    onMouseEnter={() => onPrefetchNote?.(note._id)}
                     onClick={() => {
                       onSelectNote(note._id, note.title, note.folderId);
                       if (compact) onClose();
@@ -620,6 +651,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <LogOut size={12} />
             <span>Sign out</span>
           </button>
+        </div>
         </div>
       </aside>
     </>

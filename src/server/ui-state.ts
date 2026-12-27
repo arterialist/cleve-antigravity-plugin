@@ -48,6 +48,9 @@ export class UiStateStore {
       if (patch.fullWidth !== undefined) {
         merged.fullWidth = Boolean(patch.fullWidth);
       }
+      if (patch.sidebarCollapsed !== undefined) {
+        merged.sidebarCollapsed = Boolean(patch.sidebarCollapsed);
+      }
       if (patch.lastOrgId !== undefined) {
         merged.lastOrgId = patch.lastOrgId ?? null;
       }
@@ -100,6 +103,9 @@ function sanitizePrefs(obj: Record<string, unknown>): CleveUiPrefs {
     out.themeVariant = obj.themeVariant;
   }
   if (typeof obj.fullWidth === "boolean") out.fullWidth = obj.fullWidth;
+  if (typeof obj.sidebarCollapsed === "boolean") {
+    out.sidebarCollapsed = obj.sidebarCollapsed;
+  }
   if (typeof obj.lastOrgId === "string" || obj.lastOrgId === null) {
     out.lastOrgId = obj.lastOrgId;
   }

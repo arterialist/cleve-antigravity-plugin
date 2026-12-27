@@ -318,6 +318,7 @@ export const APP_ONLY_TOOLS: McpToolDefinition[] = [
       properties: {
         noteId: { type: "string" },
         includeComments: { type: "boolean" },
+        skipDbSchema: { type: "boolean" },
         organization: { type: "string" },
       },
       required: ["noteId"],

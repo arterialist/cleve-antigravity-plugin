@@ -49,6 +49,12 @@ export interface CleveServerOptions {
 }
 
 const MAX_INLINE_PREVIEW_CONTENT_CHARS = 120_000;
+const DB_SCHEMA_CACHE_TTL_MS = 60_000;
+
+interface CachedDbSchema {
+  properties: CleveDatabaseProperty[];
+  fetchedAt: number;
+}
 
 export function createCleveMcpServer(options: CleveServerOptions): {
   server: Server;
@@ -66,6 +72,7 @@ export function createCleveMcpServer(options: CleveServerOptions): {
   dispose: () => Promise<void>;
 } {
   const uiState = options.uiState ?? new UiStateStore(options.dataDir);
+  const dbSchemaCache = new Map<string, CachedDbSchema>();
   let cleveRef: CleveUpstreamClient;
 
   const auth =
@@ -73,9 +80,11 @@ export function createCleveMcpServer(options: CleveServerOptions): {
     new CleveAuthManager({
       dataDir: options.dataDir,
       onAuthenticated: () => {
+        dbSchemaCache.clear();
         void cleveRef?.reset();
       },
       onSignedOut: () => {
+        dbSchemaCache.clear();
         void cleveRef?.reset();
       },
     });
@@ -213,7 +222,7 @@ export function createCleveMcpServer(options: CleveServerOptions): {
 
         // --- App-only Document tools ---
         case APP_TOOLS.READ_NOTE:
-          return await handleAppReadNote(args, cleve, uiState);
+          return await handleAppReadNote(args, cleve, uiState, dbSchemaCache);
         case APP_TOOLS.CREATE_NOTE:
           return await handleAppCreateNote(args, cleve, uiState);
         case APP_TOOLS.SAVE_NOTE:
@@ -271,6 +280,10 @@ export function createCleveMcpServer(options: CleveServerOptions): {
             organization,
           });
           const database = normalizeDatabase(res.data, folderId);
+          dbSchemaCache.set(folderId, {
+            properties: database.properties,
+            fetchedAt: Date.now(),
+          });
           void uiState.save({ lastFolderId: folderId }).catch(() => {});
           return appOk({ database });
         }
@@ -834,11 +847,14 @@ async function handleAppReadNote(
   args: Record<string, unknown>,
   cleve: CleveUpstreamClient,
   uiState: UiStateStore,
+  dbSchemaCache: Map<string, CachedDbSchema>,
 ) {
   const noteId = requireString(args.noteId, "noteId");
   const organization = optionalString(args.organization);
   const includeComments = args.includeComments !== false;
+  const skipDbSchema = args.skipDbSchema === true;
 
+  // Fetch note body and comment list in parallel (skipping heavy cleve_view_note unless comments exist!)
   const readPromise = cleve.callCleve("cleve_read_note", { noteId, organization });
   const commentsPromise = includeComments
     ? cleve
@@ -849,46 +865,68 @@ async function handleAppReadNote(
         })
         .catch(() => null)
     : Promise.resolve(null);
-  const viewPromise = includeComments
-    ? cleve.callCleve("cleve_view_note", { noteId, organization }).catch(() => null)
-    : Promise.resolve(null);
 
-  const [readRes, commentsRes, viewRes] = await Promise.all([
-    readPromise,
-    commentsPromise,
-    viewPromise,
-  ]);
+  const [readRes, commentsRes] = await Promise.all([readPromise, commentsPromise]);
 
   const note = normalizeNoteDetail(readRes.data, noteId);
   if (!note) {
     return appErr("UPSTREAM_ERROR", `Could not read Cleve document ${noteId}.`);
   }
 
-  let databaseProperties: CleveDatabaseProperty[] | undefined;
-  if (note.database?.folderId) {
-    try {
-      const dbRes = await cleve.callCleve("cleve_read_database", {
-        folderId: note.database.folderId,
-        organization,
-      });
-      databaseProperties = normalizeDatabase(dbRes.data, note.database.folderId).properties;
-    } catch {
-      // Non-fatal if database schema lookup fails.
-    }
-  }
-
   const comments = commentsRes ? normalizeComments(commentsRes.data) : undefined;
+  const hasCommentThreads = Boolean(comments && comments.threads.length > 0);
+
+  // Only fetch optional extras in parallel when genuinely needed:
+  // 1) databaseProperties: serve immediately from 60s in-memory schema cache when fresh
+  // 2) comment anchors via cleve_view_note: only when the doc actually has comment threads
+  const dbFolderId = note.database?.folderId;
+  const cachedSchema = dbFolderId ? dbSchemaCache.get(dbFolderId) : undefined;
+  const schemaFresh =
+    cachedSchema && Date.now() - cachedSchema.fetchedAt < DB_SCHEMA_CACHE_TTL_MS;
+
+  let databaseProperties: CleveDatabaseProperty[] | undefined = schemaFresh
+    ? cachedSchema.properties
+    : undefined;
+
+  const needDbFetch = Boolean(dbFolderId && !schemaFresh && !skipDbSchema);
+  const needAnchorsFetch = Boolean(includeComments && hasCommentThreads);
+
   let anchors: CleveCommentAnchor[] | undefined;
-  if (viewRes) {
-    const viewText =
-      typeof viewRes.data === "string"
-        ? viewRes.data
-        : viewRes.text ||
-          (typeof asObject(viewRes.data).text === "string"
-            ? (asObject(viewRes.data).text as string)
-            : "");
-    const extractedAnchors = extractCommentAnchorsFromViewNote(viewText);
-    if (extractedAnchors.length > 0) anchors = extractedAnchors;
+
+  if (needDbFetch || needAnchorsFetch) {
+    const [dbRes, viewRes] = await Promise.all([
+      needDbFetch
+        ? cleve
+            .callCleve("cleve_read_database", {
+              folderId: dbFolderId!,
+              organization,
+            })
+            .catch(() => null)
+        : Promise.resolve(null),
+      needAnchorsFetch
+        ? cleve.callCleve("cleve_view_note", { noteId, organization }).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
+    if (dbRes && dbFolderId) {
+      databaseProperties = normalizeDatabase(dbRes.data, dbFolderId).properties;
+      dbSchemaCache.set(dbFolderId, {
+        properties: databaseProperties,
+        fetchedAt: Date.now(),
+      });
+    }
+
+    if (viewRes) {
+      const viewText =
+        typeof viewRes.data === "string"
+          ? viewRes.data
+          : viewRes.text ||
+            (typeof asObject(viewRes.data).text === "string"
+              ? (asObject(viewRes.data).text as string)
+              : "");
+      const extractedAnchors = extractCommentAnchorsFromViewNote(viewText);
+      if (extractedAnchors.length > 0) anchors = extractedAnchors;
+    }
   }
 
   void uiState.save({ lastNoteId: note._id }).catch(() => {});

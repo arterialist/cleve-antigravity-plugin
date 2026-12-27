@@ -394,10 +394,12 @@ test("UiStateStore persists and reloads preferences atomically", async () => {
     const saved = await store1.save({
       themeVariant: "paper",
       fullWidth: true,
+      sidebarCollapsed: true,
       lastNoteId: "note_42",
       openTabs: [{ id: "note_42", kind: "note", title: "Spec" }],
     });
     assert.equal(saved.themeVariant, "paper");
+    assert.equal(saved.sidebarCollapsed, true);
     assert.equal(saved.lastNoteId, "note_42");
 
     const store2 = new UiStateStore(dataDir);
@@ -745,6 +747,80 @@ test("extractCleveLinksFromText extracts notes, folders, and titles from convers
   assert.equal(byId["nt_example_roadmap_02"].title, "Product Roadmap");
   assert.equal(byId["fd_example_tracker_03"].kind, "folder");
   assert.equal(byId["fd_example_tracker_03"].title, "Projects Tracker");
+});
+
+test("app_read_note caches database schema and skips cleve_view_note when there are no comments", async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), "cleve-perf-test-"));
+  const fakeHtmlPath = join(dataDir, "app.html");
+  await writeFile(fakeHtmlPath, "<html><body>ok</body></html>", "utf8");
+
+  const counts = {};
+  const fakeAuth = {
+    async isAuthenticated() { return true; },
+    async getStatus() { return { authenticated: true }; },
+    async dispose() {},
+  };
+  const fakeCleve = {
+    async reset() {},
+    async callCleve(toolName) {
+      counts[toolName] = (counts[toolName] ?? 0) + 1;
+      if (toolName === "cleve_read_note") {
+        return {
+          text: "",
+          isError: false,
+          data: {
+            _id: "n_fast",
+            title: "Fast Doc",
+            content: "# Fast Doc\nBody",
+            database: { folderId: "db_fast", name: "Tracker" },
+          },
+        };
+      }
+      if (toolName === "cleve_list_note_comments") {
+        return { text: "", isError: false, data: { count: 0, threads: [], truncated: false } };
+      }
+      if (toolName === "cleve_read_database") {
+        return {
+          text: "",
+          isError: false,
+          data: {
+            canEdit: true,
+            folderId: "db_fast",
+            name: "Tracker",
+            properties: [{ name: "Status", type: "status", options: ["Open", "Done"] }],
+            views: [{ name: "Table", type: "table" }],
+            docs: [],
+          },
+        };
+      }
+      throw new Error(`Unexpected upstream call: ${toolName}`);
+    },
+  };
+
+  const { callTool, dispose } = createCleveMcpServer({
+    dataDir,
+    appHtmlPath: fakeHtmlPath,
+    auth: fakeAuth,
+    cleve: fakeCleve,
+  });
+
+  try {
+    const r1 = await callTool("app_read_note", { noteId: "n_fast", includeComments: true });
+    assert.equal(r1.structuredContent.ok, true);
+    assert.equal(r1.structuredContent.databaseProperties[0].name, "Status");
+    assert.equal(counts.cleve_view_note ?? 0, 0);
+    assert.equal(counts.cleve_read_database, 1);
+
+    // Second read should reuse the cached DB schema (0 extra cleve_read_database calls)
+    const r2 = await callTool("app_read_note", { noteId: "n_fast", includeComments: true });
+    assert.equal(r2.structuredContent.ok, true);
+    assert.equal(r2.structuredContent.databaseProperties[0].name, "Status");
+    assert.equal(counts.cleve_read_database, 1);
+    assert.equal(counts.cleve_view_note ?? 0, 0);
+  } finally {
+    await dispose();
+    await rm(dataDir, { recursive: true, force: true });
+  }
 });
 
 // ---------------------------------------------------------------------------

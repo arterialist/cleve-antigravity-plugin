@@ -205,6 +205,7 @@ export type CleveThemeVariant = "original" | "paper" | "calm";
 export interface CleveUiPrefs {
   themeVariant?: CleveThemeVariant;
   fullWidth?: boolean;
+  sidebarCollapsed?: boolean;
   lastOrgId?: string | null;
   lastNoteId?: string | null;
   lastFolderId?: string | null;
@@ -382,6 +383,7 @@ export interface AppToolMap {
     args: {
       noteId: string;
       includeComments?: boolean;
+      skipDbSchema?: boolean;
       organization?: string;
     };
     result: AppToolResult<{

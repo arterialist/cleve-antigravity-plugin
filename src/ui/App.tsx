@@ -11,6 +11,7 @@ import {
   MessageSquare,
   Minimize2,
   MoreHorizontal,
+  PanelLeftOpen,
   Paperclip,
   Pin,
   PinOff,
@@ -63,6 +64,78 @@ interface ToastState {
   id: number;
   message: string;
   isError?: boolean;
+}
+
+interface CachedNoteEntry {
+  note: CleveNoteDetail;
+  databaseProperties?: CleveDatabaseProperty[];
+  comments: CleveCommentThread[];
+  anchors: CleveCommentAnchor[];
+  fetchedAt: number;
+}
+
+interface CachedDbEntry {
+  database: CleveDatabase;
+  fetchedAt: number;
+}
+
+const NOTE_CACHE_MAX = 40;
+const DB_CACHE_MAX = 20;
+const PREFETCH_FRESH_MS = 20_000;
+const LIVE_NOTE_POLL_MS = 4_000;
+const LIVE_DB_POLL_MS = 6_000;
+const LIVE_SIDEBAR_POLL_MS = 12_000;
+
+function hasNoteChanged(
+  prev: CleveNoteDetail | null,
+  next: CleveNoteDetail,
+  prevComments: CleveCommentThread[],
+  nextComments: CleveCommentThread[],
+): boolean {
+  if (!prev) return true;
+  if (
+    prev._id !== next._id ||
+    prev.title !== next.title ||
+    prev.content !== next.content ||
+    prev.isPinned !== next.isPinned ||
+    prev.folderId !== next.folderId ||
+    prev.updatedAt !== next.updatedAt
+  ) {
+    return true;
+  }
+  if (JSON.stringify(prev.properties ?? null) !== JSON.stringify(next.properties ?? null)) {
+    return true;
+  }
+  if (prevComments.length !== nextComments.length) return true;
+  for (let i = 0; i < nextComments.length; i += 1) {
+    const a = prevComments[i];
+    const b = nextComments[i];
+    if (
+      a.threadId !== b.threadId ||
+      a.status !== b.status ||
+      a.body !== b.body ||
+      a.replies.length !== b.replies.length
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasDatabaseChanged(prev: CleveDatabase | null, next: CleveDatabase): boolean {
+  if (!prev) return true;
+  if (
+    prev.folderId !== next.folderId ||
+    prev.name !== next.name ||
+    prev.rows.length !== next.rows.length ||
+    prev.properties.length !== next.properties.length
+  ) {
+    return true;
+  }
+  return (
+    JSON.stringify(prev.rows) !== JSON.stringify(next.rows) ||
+    JSON.stringify(prev.properties) !== JSON.stringify(next.properties)
+  );
 }
 
 export const App: React.FC = () => {
@@ -122,6 +195,7 @@ export const App: React.FC = () => {
 
   // Panels & Popovers
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<'outline' | 'comments'>('outline');
   const [headings, setHeadings] = useState<HeadingItem[]>([]);
@@ -133,16 +207,46 @@ export const App: React.FC = () => {
   const [customPrompt, setCustomPrompt] = useState('');
   const [contextAttachedLabel, setContextAttachedLabel] = useState<string | null>(null);
 
+  // Live Real-Time Sync & Background Revalidation state
+  const [liveSyncEnabled, setLiveSyncEnabled] = useState(true);
+  const [revalidating, setRevalidating] = useState(false);
+  const [remoteUpdatePending, setRemoteUpdatePending] = useState<CachedNoteEntry | null>(null);
+
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
   const [searchType, setSearchType] = useState<'keyword' | 'semantic'>('keyword');
   const [searchResults, setSearchResults] = useState<CleveNoteSummary[] | null>(null);
   const [searching, setSearching] = useState(false);
 
-  // Toast notifications
+  // Toast notifications & SWR Caches / Refs
   const [toast, setToast] = useState<ToastState | null>(null);
   const pendingPayloadRef = useRef<CleveHostToolPayload | null>(null);
   const hasReceivedToolResultRef = useRef(false);
+  const noteCacheRef = useRef<Map<string, CachedNoteEntry>>(new Map());
+  const dbCacheRef = useRef<Map<string, CachedDbEntry>>(new Map());
+  const prefetchInFlightRef = useRef<Set<string>>(new Set());
+  const prefetchTimerRef = useRef<number | null>(null);
+  const canvasReqSeqRef = useRef(0);
+  const prefsPatchRef = useRef<Partial<CleveUiPrefs>>({});
+  const prefsTimerRef = useRef<number | null>(null);
+  const lastFocusSyncRef = useRef(0);
+  const syncInFlightRef = useRef(false);
+
+  // Latest state refs for real-time polling without tearing down intervals on edits
+  const activeCanvasRef = useRef(activeCanvas);
+  const currentNoteRef = useRef(currentNote);
+  const currentDbRef = useRef(currentDb);
+  const commentsRef = useRef(comments);
+  const noteDirtyRef = useRef(noteDirty);
+  const selectedOrgIdRef = useRef(selectedOrgId);
+  const authStateRef = useRef(authState);
+  useEffect(() => { activeCanvasRef.current = activeCanvas; }, [activeCanvas]);
+  useEffect(() => { currentNoteRef.current = currentNote; }, [currentNote]);
+  useEffect(() => { currentDbRef.current = currentDb; }, [currentDb]);
+  useEffect(() => { commentsRef.current = comments; }, [comments]);
+  useEffect(() => { noteDirtyRef.current = noteDirty; }, [noteDirty]);
+  useEffect(() => { selectedOrgIdRef.current = selectedOrgId; }, [selectedOrgId]);
+  useEffect(() => { authStateRef.current = authState; }, [authState]);
 
   const showToast = useCallback((message: string, isError = false) => {
     const id = Date.now();
@@ -169,12 +273,65 @@ export const App: React.FC = () => {
     document.body.classList.toggle('inline-surface', Boolean(inlinePayload));
   }, [inlinePayload]);
 
-  // Persist UI preferences server-side (never localStorage!)
-  const persistPrefs = useCallback(async (patch: Partial<CleveUiPrefs>) => {
-    const bridge = bridgeRef.current;
-    if (!bridge) return;
-    await bridge.callTool(APP_TOOLS.SAVE_UI_PREFS, patch);
+  // Persist UI preferences server-side (coalesced/debounced so tab switches don't spam writes)
+  const persistPrefs = useCallback((patch: Partial<CleveUiPrefs>) => {
+    prefsPatchRef.current = { ...prefsPatchRef.current, ...patch };
+    if (prefsTimerRef.current !== null) {
+      window.clearTimeout(prefsTimerRef.current);
+    }
+    prefsTimerRef.current = window.setTimeout(() => {
+      prefsTimerRef.current = null;
+      const bridge = bridgeRef.current;
+      const toSend = prefsPatchRef.current;
+      prefsPatchRef.current = {};
+      if (!bridge || Object.keys(toSend).length === 0) return;
+      void bridge.callTool(APP_TOOLS.SAVE_UI_PREFS, toSend);
+    }, 300);
   }, []);
+
+  const putNoteCache = useCallback((noteId: string, entry: CachedNoteEntry) => {
+    const cache = noteCacheRef.current;
+    cache.delete(noteId);
+    cache.set(noteId, entry);
+    if (cache.size > NOTE_CACHE_MAX) {
+      const oldest = cache.keys().next().value;
+      if (oldest) cache.delete(oldest);
+    }
+  }, []);
+
+  const putDbCache = useCallback((folderId: string, entry: CachedDbEntry) => {
+    const cache = dbCacheRef.current;
+    cache.delete(folderId);
+    cache.set(folderId, entry);
+    if (cache.size > DB_CACHE_MAX) {
+      const oldest = cache.keys().next().value;
+      if (oldest) cache.delete(oldest);
+    }
+  }, []);
+
+  const toggleSidebar = useCallback(() => {
+    if (compact) {
+      setSidebarOpen((v) => !v);
+    } else {
+      setSidebarCollapsed((prev) => {
+        const next = !prev;
+        persistPrefs({ sidebarCollapsed: next });
+        return next;
+      });
+    }
+  }, [compact, persistPrefs]);
+
+  // Global Cmd/Ctrl+\ shortcut to collapse/expand documents list sidebar
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
+        e.preventDefault();
+        toggleSidebar();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [toggleSidebar]);
 
   const upsertTab = useCallback(
     (tab: CleveOpenTab) => {
@@ -183,14 +340,83 @@ export const App: React.FC = () => {
         const next = exists
           ? prev.map((t) => (t.id === tab.id && t.kind === tab.kind ? { ...t, ...tab } : t))
           : [...prev.slice(-7), tab];
-        void persistPrefs({ openTabs: next, activeTabId: tab.id });
+        persistPrefs({ openTabs: next, activeTabId: tab.id });
         return next;
       });
     },
     [persistPrefs],
   );
 
-  // Load a specific Cleve Note
+  // Hover Prefetch (warms SWR cache before the user finishes clicking)
+  const prefetchNote = useCallback(
+    (noteId: string) => {
+      const bridge = bridgeRef.current;
+      if (!bridge || !noteId) return;
+      const existing = noteCacheRef.current.get(noteId);
+      if (existing && Date.now() - existing.fetchedAt < PREFETCH_FRESH_MS) return;
+      const key = `note:${noteId}`;
+      if (prefetchInFlightRef.current.has(key)) return;
+      if (prefetchTimerRef.current !== null) window.clearTimeout(prefetchTimerRef.current);
+      prefetchTimerRef.current = window.setTimeout(() => {
+        prefetchTimerRef.current = null;
+        if (prefetchInFlightRef.current.has(key)) return;
+        prefetchInFlightRef.current.add(key);
+        void bridge
+          .callTool(APP_TOOLS.READ_NOTE, { noteId, includeComments: true })
+          .then((res) => {
+            if (res.ok) {
+              putNoteCache(noteId, {
+                note: res.note,
+                databaseProperties: res.databaseProperties,
+                comments: res.comments?.threads ?? [],
+                anchors: res.anchors ?? [],
+                fetchedAt: Date.now(),
+              });
+            }
+          })
+          .finally(() => {
+            prefetchInFlightRef.current.delete(key);
+          });
+      }, 140);
+    },
+    [putNoteCache],
+  );
+
+  const prefetchDatabase = useCallback(
+    (folderId: string) => {
+      const bridge = bridgeRef.current;
+      if (!bridge || !folderId) return;
+      const existing = dbCacheRef.current.get(folderId);
+      if (existing && Date.now() - existing.fetchedAt < PREFETCH_FRESH_MS) return;
+      const key = `db:${folderId}`;
+      if (prefetchInFlightRef.current.has(key)) return;
+      if (prefetchTimerRef.current !== null) window.clearTimeout(prefetchTimerRef.current);
+      prefetchTimerRef.current = window.setTimeout(() => {
+        prefetchTimerRef.current = null;
+        if (prefetchInFlightRef.current.has(key)) return;
+        prefetchInFlightRef.current.add(key);
+        void bridge
+          .callTool(APP_TOOLS.READ_DATABASE, {
+            folderId,
+            ...(selectedOrgIdRef.current ? { organization: selectedOrgIdRef.current } : {}),
+          })
+          .then((res) => {
+            if (res.ok) {
+              putDbCache(folderId, {
+                database: res.database,
+                fetchedAt: Date.now(),
+              });
+            }
+          })
+          .finally(() => {
+            prefetchInFlightRef.current.delete(key);
+          });
+      }, 140);
+    },
+    [putDbCache],
+  );
+
+  // Load a specific Cleve Note (instant SWR render when cached + background revalidation)
   const loadNote = useCallback(
     async (
       noteId: string,
@@ -199,45 +425,111 @@ export const App: React.FC = () => {
         folderId?: string | null;
         mode?: DocViewMode;
         highlightQuote?: string | null;
+        silent?: boolean;
       },
     ) => {
       const bridge = bridgeRef.current;
       if (!bridge) return;
 
-      setActiveCanvas({ kind: 'note', id: noteId });
-      setLoadingNote(true);
-      setActiveThreadId(null);
-      setHighlightQuote(opts?.highlightQuote ?? null);
-      if (opts?.mode) setDocMode(opts.mode);
+      const reqSeq = opts?.silent ? canvasReqSeqRef.current : ++canvasReqSeqRef.current;
+      const cached = noteCacheRef.current.get(noteId);
 
-      upsertTab({
-        id: noteId,
-        kind: 'note',
-        title: opts?.titleHint || 'Loading…',
-        folderId: opts?.folderId,
-      });
+      if (!opts?.silent) {
+        setActiveCanvas({ kind: 'note', id: noteId });
+        setActiveThreadId(null);
+        setRemoteUpdatePending(null);
+        setHighlightQuote(opts?.highlightQuote ?? null);
+        if (opts?.mode) setDocMode(opts.mode);
+
+        if (cached) {
+          // Instant 0ms switch from SWR cache — no spinner flash!
+          setCurrentNote(cached.note);
+          setCurrentNoteDbProps(cached.databaseProperties);
+          setComments(cached.comments);
+          setAnchors(cached.anchors);
+          setNoteDirty(false);
+          setLoadingNote(false);
+          setRevalidating(true);
+          upsertTab({
+            id: cached.note._id,
+            kind: 'note',
+            title: cached.note.title || opts?.titleHint || 'Untitled',
+            folderId: cached.note.folderId ?? cached.note.database?.folderId ?? opts?.folderId ?? null,
+          });
+        } else {
+          setLoadingNote(true);
+          upsertTab({
+            id: noteId,
+            kind: 'note',
+            title: opts?.titleHint || 'Loading…',
+            folderId: opts?.folderId,
+          });
+        }
+      } else {
+        setRevalidating(true);
+      }
 
       const res = await bridge.callTool(APP_TOOLS.READ_NOTE, {
         noteId,
         includeComments: true,
       });
 
-      setLoadingNote(false);
+      // Discard stale out-of-order response if user already navigated away
+      if (reqSeq !== canvasReqSeqRef.current) return;
+
+      if (!opts?.silent) setLoadingNote(false);
+      setRevalidating(false);
 
       if (!res.ok) {
         if (res.error.code === 'NOT_AUTHENTICATED') {
           setAuthState('unauthenticated');
           return;
         }
-        showToast(res.error.message || 'Failed to load document', true);
+        if (!opts?.silent) {
+          showToast(res.error.message || 'Failed to load document', true);
+        }
+        return;
+      }
+
+      const freshEntry: CachedNoteEntry = {
+        note: res.note,
+        databaseProperties: res.databaseProperties,
+        comments: res.comments?.threads ?? [],
+        anchors: res.anchors ?? [],
+        fetchedAt: Date.now(),
+      };
+      putNoteCache(res.note._id, freshEntry);
+
+      // During silent real-time sync, avoid re-rendering if nothing changed, and never clobber unsaved edits
+      if (opts?.silent) {
+        const cur = currentNoteRef.current;
+        if (!cur || cur._id !== res.note._id) return;
+        const changed = hasNoteChanged(cur, res.note, commentsRef.current, freshEntry.comments);
+        if (!changed) return;
+        if (noteDirtyRef.current) {
+          setRemoteUpdatePending(freshEntry);
+          return;
+        }
+        setCurrentNote(res.note);
+        if (res.databaseProperties) setCurrentNoteDbProps(res.databaseProperties);
+        setComments(freshEntry.comments);
+        setAnchors(freshEntry.anchors);
+        setTabs((prev) =>
+          prev.map((t) =>
+            t.kind === 'note' && t.id === res.note._id
+              ? { ...t, title: res.note.title || 'Untitled' }
+              : t,
+          ),
+        );
         return;
       }
 
       setCurrentNote(res.note);
       setCurrentNoteDbProps(res.databaseProperties);
-      setComments(res.comments?.threads ?? []);
-      setAnchors(res.anchors ?? []);
+      setComments(freshEntry.comments);
+      setAnchors(freshEntry.anchors);
       setNoteDirty(false);
+      setRemoteUpdatePending(null);
 
       upsertTab({
         id: res.note._id,
@@ -245,41 +537,82 @@ export const App: React.FC = () => {
         title: res.note.title || 'Untitled',
         folderId: res.note.folderId ?? res.note.database?.folderId ?? null,
       });
-      void persistPrefs({ lastNoteId: res.note._id });
+      persistPrefs({ lastNoteId: res.note._id });
     },
-    [upsertTab, persistPrefs, showToast],
+    [upsertTab, persistPrefs, putNoteCache, showToast],
   );
 
-  // Load a Cleve Database folder
+  // Load a Cleve Database folder (instant SWR render when cached + background revalidation)
   const loadDatabase = useCallback(
-    async (folderId: string, opts?: { nameHint?: string; view?: DatabaseViewType }) => {
+    async (
+      folderId: string,
+      opts?: { nameHint?: string; view?: DatabaseViewType; silent?: boolean },
+    ) => {
       const bridge = bridgeRef.current;
       if (!bridge) return;
 
-      setActiveCanvas({ kind: 'database', id: folderId });
-      setDbViewOverride(opts?.view);
-      setLoadingDb(true);
+      const reqSeq = opts?.silent ? canvasReqSeqRef.current : ++canvasReqSeqRef.current;
+      const cached = dbCacheRef.current.get(folderId);
 
-      upsertTab({
-        id: folderId,
-        kind: 'database',
-        title: opts?.nameHint || 'Database',
-        folderId,
-      });
+      if (!opts?.silent) {
+        setActiveCanvas({ kind: 'database', id: folderId });
+        setDbViewOverride(opts?.view);
+        setRemoteUpdatePending(null);
+
+        if (cached) {
+          setCurrentDb(cached.database);
+          setLoadingDb(false);
+          setRevalidating(true);
+          upsertTab({
+            id: cached.database.folderId,
+            kind: 'database',
+            title: cached.database.name || opts?.nameHint || 'Database',
+            folderId: cached.database.folderId,
+          });
+        } else {
+          setLoadingDb(true);
+          upsertTab({
+            id: folderId,
+            kind: 'database',
+            title: opts?.nameHint || 'Database',
+            folderId,
+          });
+        }
+      } else {
+        setRevalidating(true);
+      }
 
       const res = await bridge.callTool(APP_TOOLS.READ_DATABASE, {
         folderId,
-        ...(selectedOrgId ? { organization: selectedOrgId } : {}),
+        ...(selectedOrgIdRef.current ? { organization: selectedOrgIdRef.current } : {}),
       });
 
-      setLoadingDb(false);
+      if (reqSeq !== canvasReqSeqRef.current) return;
+
+      if (!opts?.silent) setLoadingDb(false);
+      setRevalidating(false);
 
       if (!res.ok) {
         if (res.error.code === 'NOT_AUTHENTICATED') {
           setAuthState('unauthenticated');
           return;
         }
-        showToast(res.error.message || 'Failed to load database', true);
+        if (!opts?.silent) {
+          showToast(res.error.message || 'Failed to load database', true);
+        }
+        return;
+      }
+
+      putDbCache(res.database.folderId, {
+        database: res.database,
+        fetchedAt: Date.now(),
+      });
+
+      if (opts?.silent) {
+        const cur = currentDbRef.current;
+        if (!cur || cur.folderId !== res.database.folderId) return;
+        if (!hasDatabaseChanged(cur, res.database)) return;
+        setCurrentDb(res.database);
         return;
       }
 
@@ -290,12 +623,13 @@ export const App: React.FC = () => {
         title: res.database.name,
         folderId: res.database.folderId,
       });
-      void persistPrefs({ lastFolderId: res.database.folderId });
+      persistPrefs({ lastFolderId: res.database.folderId });
     },
-    [selectedOrgId, upsertTab, persistPrefs, showToast],
+    [upsertTab, persistPrefs, putDbCache, showToast],
   );
 
   // Bootstrap workspace (orgs, folders, recent notes, saved UI prefs)
+  // Fetches an explicit target note/database IN PARALLEL for near-instant opening!
   const bootstrapWorkspace = useCallback(
     async (target?: {
       organization?: string;
@@ -309,8 +643,18 @@ export const App: React.FC = () => {
     }) => {
       const bridge = bridgeRef.current;
       if (!bridge) return;
-      setBootstrapping(true);
+      setBootstrapping(!target?.noteId && !target?.databaseId);
       setBootstrapError(null);
+
+      // Start loading explicit target note/database immediately in parallel with bootstrap!
+      const parallelTargetPromise = target?.noteId
+        ? loadNote(target.noteId, {
+            mode: target.mode,
+            highlightQuote: target.highlightQuote,
+          })
+        : target?.databaseId
+          ? loadDatabase(target.databaseId, { view: target.dbView })
+          : null;
 
       const res = await bridge.callTool(APP_TOOLS.BOOTSTRAP, {
         ...(target?.organization ? { organization: target.organization } : {}),
@@ -357,29 +701,25 @@ export const App: React.FC = () => {
         if (typeof res.prefs.fullWidth === 'boolean') {
           setFullWidth(res.prefs.fullWidth);
         }
+        if (typeof res.prefs.sidebarCollapsed === 'boolean') {
+          setSidebarCollapsed(res.prefs.sidebarCollapsed);
+        }
         if (Array.isArray(res.prefs.openTabs) && res.prefs.openTabs.length > 0) {
-          setTabs(res.prefs.openTabs);
+          setTabs((prev) => (prev.length > 0 ? prev : res.prefs.openTabs!));
         }
       }
 
+      if (parallelTargetPromise) {
+        await parallelTargetPromise;
+        return;
+      }
+
       // Route to requested initial target or restore last open doc / first recent note
-      if (target?.noteId) {
-        await loadNote(target.noteId, {
-          mode: target.mode,
-          highlightQuote: target.highlightQuote,
-        });
-      } else if (target?.databaseId) {
-        const dbFolder = res.folders.find((f) => f._id === target.databaseId);
-        await loadDatabase(target.databaseId, {
-          nameHint: dbFolder?.name,
-          view: target.dbView,
-        });
-      } else if (target?.folderId) {
+      if (target?.folderId) {
         const folder = res.folders.find((f) => f._id === target.folderId);
         if (folder?.isDatabase) {
           await loadDatabase(folder._id, { nameHint: folder.name, view: target.dbView });
         } else {
-          // Expand folder and open first note
           const folderRes = await bridge.callTool(APP_TOOLS.LIST_FOLDER_NOTES, {
             folderId: target.folderId,
           });
@@ -413,6 +753,96 @@ export const App: React.FC = () => {
     },
     [loadNote, loadDatabase, showToast],
   );
+
+  // Silent real-time refresh for the active document/database
+  const syncActiveCanvasSilently = useCallback(async () => {
+    if (syncInFlightRef.current) return;
+    if (authStateRef.current !== 'authenticated') return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    const canvas = activeCanvasRef.current;
+    if (canvas.kind === 'empty') return;
+    syncInFlightRef.current = true;
+    try {
+      if (canvas.kind === 'note') {
+        await loadNote(canvas.id, { silent: true });
+      } else if (canvas.kind === 'database') {
+        await loadDatabase(canvas.id, { silent: true });
+      }
+    } finally {
+      syncInFlightRef.current = false;
+    }
+  }, [loadNote, loadDatabase]);
+
+  // Silent real-time refresh for sidebar recent docs, folders, and chat links
+  const syncSidebarSilently = useCallback(async () => {
+    const bridge = bridgeRef.current;
+    if (!bridge || authStateRef.current !== 'authenticated') return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    const res = await bridge.callTool(APP_TOOLS.BOOTSTRAP, {
+      ...(selectedOrgIdRef.current ? { organization: selectedOrgIdRef.current } : {}),
+      recentLimit: 25,
+    });
+    if (res.ok) {
+      setFolders((prev) =>
+        JSON.stringify(prev) === JSON.stringify(res.folders) ? prev : res.folders,
+      );
+      setRecentNotes((prev) =>
+        JSON.stringify(prev) === JSON.stringify(res.recentNotes) ? prev : res.recentNotes,
+      );
+    }
+    if (bridge.isSidecar && bridge.conversationId) {
+      const linksRes = await bridge.callTool(APP_TOOLS.CHAT_LINKS, {
+        conversationId: bridge.conversationId,
+      });
+      if (linksRes.ok) {
+        setChatLinks((prev) =>
+          JSON.stringify(prev) === JSON.stringify(linksRes.links) ? prev : linksRes.links,
+        );
+      }
+    }
+  }, []);
+
+  // Real-time background polling + instant refresh on focus / visibility return
+  useEffect(() => {
+    if (!liveSyncEnabled || authState !== 'authenticated' || inlinePayload) return;
+
+    const activeIntervalMs =
+      activeCanvas.kind === 'database' ? LIVE_DB_POLL_MS : LIVE_NOTE_POLL_MS;
+
+    const canvasTimer = window.setInterval(() => {
+      void syncActiveCanvasSilently();
+    }, activeIntervalMs);
+
+    const sidebarTimer = window.setInterval(() => {
+      void syncSidebarSilently();
+    }, LIVE_SIDEBAR_POLL_MS);
+
+    const triggerImmediateSync = () => {
+      if (document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (now - lastFocusSyncRef.current < 1500) return;
+      lastFocusSyncRef.current = now;
+      void syncActiveCanvasSilently();
+      void syncSidebarSilently();
+    };
+
+    window.addEventListener('focus', triggerImmediateSync);
+    document.addEventListener('visibilitychange', triggerImmediateSync);
+
+    return () => {
+      window.clearInterval(canvasTimer);
+      window.clearInterval(sidebarTimer);
+      window.removeEventListener('focus', triggerImmediateSync);
+      document.removeEventListener('visibilitychange', triggerImmediateSync);
+    };
+  }, [
+    liveSyncEnabled,
+    authState,
+    inlinePayload,
+    activeCanvas.kind,
+    syncActiveCanvasSilently,
+    syncSidebarSilently,
+  ]);
 
   // Handle incoming SEP-1865 tool results (works for initial render AND in-place updates!)
   const applyHostToolPayload = useCallback(
@@ -523,6 +953,7 @@ export const App: React.FC = () => {
       }
 
       // If no tool result arrived immediately (e.g. manual entrypoint mount), check auth & bootstrap
+      const fallbackDelayMs = bridge.isSidecar ? 10 : 80;
       window.setTimeout(async () => {
         if (!active || hasReceivedToolResultRef.current) return;
         const status = await bridge.callTool(APP_TOOLS.AUTH_STATUS, {});
@@ -532,7 +963,7 @@ export const App: React.FC = () => {
         } else {
           setAuthState('unauthenticated');
         }
-      }, 280);
+      }, fallbackDelayMs);
     })();
 
     return () => {
@@ -589,6 +1020,8 @@ export const App: React.FC = () => {
       showToast(res.error.message || 'Could not switch workspace', true);
       return;
     }
+    noteCacheRef.current.clear();
+    dbCacheRef.current.clear();
     setOrganizations(res.organizations);
     setSelectedOrgId(res.selectedOrgId);
     setFolders(res.folders);
@@ -733,6 +1166,13 @@ export const App: React.FC = () => {
     };
     setCurrentNote(updatedNote);
     setNoteDirty(false);
+    putNoteCache(updatedNote._id, {
+      note: updatedNote,
+      databaseProperties: currentNoteDbProps,
+      comments: commentsRef.current,
+      anchors,
+      fetchedAt: Date.now(),
+    });
     setRecentNotes((prev) =>
       prev.map((n) => (n._id === updatedNote._id ? { ...n, title } : n)),
     );
@@ -752,17 +1192,24 @@ export const App: React.FC = () => {
       showToast(res.error.message || 'Could not update property', true);
       return;
     }
-    setCurrentNote((prev) =>
-      prev
-        ? {
-            ...prev,
-            properties: {
-              ...(prev.properties ?? {}),
-              [name]: value,
-            },
-          }
-        : prev,
-    );
+    setCurrentNote((prev) => {
+      if (!prev) return prev;
+      const updated = {
+        ...prev,
+        properties: {
+          ...(prev.properties ?? {}),
+          [name]: value,
+        },
+      };
+      putNoteCache(updated._id, {
+        note: updated,
+        databaseProperties: currentNoteDbProps,
+        comments: commentsRef.current,
+        anchors,
+        fetchedAt: Date.now(),
+      });
+      return updated;
+    });
     showToast(`Updated ${name}`);
   };
 
@@ -1009,6 +1456,9 @@ export const App: React.FC = () => {
     const bridge = bridgeRef.current;
     if (!bridge) return;
     await bridge.callTool(APP_TOOLS.AUTH_SIGN_OUT, {});
+    noteCacheRef.current.clear();
+    dbCacheRef.current.clear();
+    setRemoteUpdatePending(null);
     setAuthState('unauthenticated');
     setOrganizations([]);
     setFolders([]);
@@ -1178,11 +1628,16 @@ export const App: React.FC = () => {
   return (
     <div className={`cleve-shell${compact ? ' compact' : ''}`}>
       <div className="cleve-body">
-        {/* Left Sidebar (Pinned on wide desktop, slide-over drawer on compact side pane) */}
+        {/* Left Sidebar (Collapsible on desktop, slide-over drawer on compact side pane) */}
         <Sidebar
           compact={compact}
           isOpen={sidebarOpen}
+          collapsed={sidebarCollapsed}
           onClose={() => setSidebarOpen(false)}
+          onCollapseDesktop={() => {
+            setSidebarCollapsed(true);
+            persistPrefs({ sidebarCollapsed: true });
+          }}
           organizations={organizations}
           selectedOrgId={selectedOrgId}
           onSwitchOrg={(orgId) => void handleSwitchOrg(orgId)}
@@ -1199,6 +1654,8 @@ export const App: React.FC = () => {
           }
           onSelectNote={(id, title, folderId) => void loadNote(id, { titleHint: title, folderId })}
           onSelectDatabase={(id, name) => void loadDatabase(id, { nameHint: name })}
+          onPrefetchNote={prefetchNote}
+          onPrefetchDatabase={prefetchDatabase}
           onSelectChatFolder={(id) => {
             const folder = folders.find((f) => f._id === id);
             if (folder?.isDatabase) {
@@ -1303,16 +1760,30 @@ export const App: React.FC = () => {
           {/* Top Action Toolbar */}
           <div className="cleve-toolbar">
             <div className="cleve-toolbar-left">
-              {compact && (
+              {compact ? (
                 <button
                   type="button"
                   className="cleve-btn cleve-btn-icon"
+                  title="Open documents sidebar (⌘\)"
                   aria-label="Open workspace navigation"
                   onClick={() => setSidebarOpen(true)}
                 >
                   <Menu size={16} />
                 </button>
-              )}
+              ) : sidebarCollapsed ? (
+                <button
+                  type="button"
+                  className="cleve-btn cleve-btn-icon"
+                  title="Expand documents sidebar (⌘\)"
+                  aria-label="Expand documents sidebar"
+                  onClick={() => {
+                    setSidebarCollapsed(false);
+                    persistPrefs({ sidebarCollapsed: false });
+                  }}
+                >
+                  <PanelLeftOpen size={15} />
+                </button>
+              ) : null}
 
               <nav className="cleve-breadcrumbs" aria-label="Breadcrumb">
                 {!compact && activeOrg && (
@@ -1352,6 +1823,29 @@ export const App: React.FC = () => {
             </div>
 
             <div className="cleve-toolbar-right" style={{ position: 'relative' }}>
+              {activeCanvas.kind !== 'empty' && (
+                <button
+                  type="button"
+                  className="cleve-live-btn"
+                  title={
+                    liveSyncEnabled
+                      ? 'Real-time sync active (click to refresh now)'
+                      : 'Live sync paused (click to refresh)'
+                  }
+                  aria-label="Refresh live sync from Cleve"
+                  onClick={() => {
+                    void syncActiveCanvasSilently();
+                    void syncSidebarSilently();
+                  }}
+                >
+                  <span
+                    className={`cleve-live-dot${revalidating ? ' syncing' : !liveSyncEnabled ? ' paused' : ''}`}
+                    aria-hidden="true"
+                  />
+                  {!compact && <span>{revalidating ? 'Syncing' : 'Live'}</span>}
+                </button>
+              )}
+
               {activeCanvas.kind === 'note' && currentNote && (
                 <ViewModeSwitcher mode={docMode} compact={compact} onChange={setDocMode} />
               )}
@@ -1526,6 +2020,22 @@ export const App: React.FC = () => {
                     className="cleve-popover-item"
                     onClick={() => {
                       setOverflowOpen(false);
+                      setLiveSyncEnabled((v) => !v);
+                    }}
+                  >
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                      <span
+                        className={`cleve-live-dot${!liveSyncEnabled ? ' paused' : ''}`}
+                        aria-hidden="true"
+                      />
+                      {liveSyncEnabled ? 'Pause Live Sync' : 'Resume Live Sync'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="cleve-popover-item"
+                    onClick={() => {
+                      setOverflowOpen(false);
                       if (activeCanvas.kind === 'note') void loadNote(activeCanvas.id);
                       else if (activeCanvas.kind === 'database') void loadDatabase(activeCanvas.id);
                       else void bootstrapWorkspace();
@@ -1648,8 +2158,45 @@ export const App: React.FC = () => {
             </div>
           </div>
 
+          {/* Subtle hairline revalidation bar (zero flicker while switching cached docs) */}
+          <div className={`cleve-sync-bar${revalidating ? ' active' : ''}`} aria-hidden="true" />
+
+          {/* Non-destructive remote update banner when doc changes in Cleve mid-edit */}
+          {remoteUpdatePending && activeCanvas.kind === 'note' && (
+            <div className="cleve-remote-banner" role="status">
+              <span>This document was updated in Cleve while you have unsaved edits.</span>
+              <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                <button
+                  type="button"
+                  className="cleve-btn cleve-btn-primary"
+                  style={{ minHeight: 24, padding: '2px 8px', fontSize: 11.5 }}
+                  onClick={() => {
+                    const next = remoteUpdatePending;
+                    setRemoteUpdatePending(null);
+                    setCurrentNote(next.note);
+                    if (next.databaseProperties) setCurrentNoteDbProps(next.databaseProperties);
+                    setComments(next.comments);
+                    setAnchors(next.anchors);
+                    setNoteDirty(false);
+                    showToast('Loaded latest version from Cleve');
+                  }}
+                >
+                  Reload Latest
+                </button>
+                <button
+                  type="button"
+                  className="cleve-btn"
+                  style={{ minHeight: 24, padding: '2px 7px', fontSize: 11.5 }}
+                  onClick={() => setRemoteUpdatePending(null)}
+                >
+                  Keep Mine
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Active Workspace Canvas */}
-          {bootstrapping || loadingNote || loadingDb ? (
+          {(bootstrapping && !currentNote && !currentDb) || loadingNote || loadingDb ? (
             <div className="cleve-empty-state" style={{ flex: 1 }}>
               <span className="cleve-spinner" style={{ width: 22, height: 22 }} aria-hidden="true" />
               <p>Loading from Cleve…</p>
