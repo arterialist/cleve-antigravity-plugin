@@ -121,11 +121,11 @@ export class CleveUpstreamClient {
       return await this.invokeOnce(toolName, cleanArgs, token);
     } catch (err) {
       if (isUnauthorizedError(err)) {
-        // Refresh token once and reconnect.
+        // Refresh token once (or adopt a token freshly rotated by a sibling process) and reconnect.
         await this.reset();
         let refreshedToken: string;
         try {
-          refreshedToken = await this.auth.getValidAccessToken(true);
+          refreshedToken = await this.auth.getValidAccessToken(true, token);
         } catch (refreshErr) {
           throw mapToUpstreamError(refreshErr);
         }

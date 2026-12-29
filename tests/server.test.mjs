@@ -961,6 +961,102 @@ test("app_save_note performs 3-way merge on disjoint concurrent edits and blocks
   }
 });
 
+test("CleveAuthManager coordinates rotating Clerk refresh tokens across two instances sharing oauth.json", async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), "cleve-xproc-oauth-test-"));
+  let currentValidRefresh = "rt_1";
+  let refreshCalls = 0;
+  let lastRefreshResource = null;
+
+  const mockClerk = createServer(async (req, res) => {
+    if (req.url === "/oauth/token" && req.method === "POST") {
+      const body = new URLSearchParams(await readBody(req));
+      // Simulate real Clerk latency so concurrent processes race against the lockfile
+      await new Promise((r) => setTimeout(r, 90));
+      refreshCalls += 1;
+      lastRefreshResource = body.get("resource");
+      const providedRt = body.get("refresh_token");
+      if (providedRt !== currentValidRefresh) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "invalid_grant", error_description: "Refresh token already rotated" }));
+        return;
+      }
+      currentValidRefresh = `rt_${refreshCalls + 1}`;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          access_token: `at_${refreshCalls + 1}`,
+          refresh_token: currentValidRefresh,
+          token_type: "Bearer",
+          expires_in: 86400,
+        }),
+      );
+      return;
+    }
+    res.writeHead(404);
+    res.end("not found");
+  });
+
+  await new Promise((r) => mockClerk.listen(0, "127.0.0.1", r));
+  const { port } = mockClerk.address();
+  const tokenEndpoint = `http://127.0.0.1:${port}/oauth/token`;
+
+  // Seed oauth.json with an expired access token and rt_1
+  await writeFile(
+    join(dataDir, "oauth.json"),
+    JSON.stringify({
+      version: 1,
+      mcpUrl: "https://app.cleve.ai/mcp",
+      resource: "https://app.cleve.ai",
+      issuer: "https://clerk.cleve.ai",
+      tokenEndpoint,
+      authorizationEndpoint: "https://clerk.cleve.ai/oauth/authorize",
+      clientId: "client_shared",
+      redirectUri: "http://127.0.0.1:12345/oauth/callback",
+      accessToken: "at_1",
+      refreshToken: "rt_1",
+      tokenType: "Bearer",
+      expiresAt: Date.now() - 10_000,
+      updatedAt: Date.now() - 86_410_000,
+    }),
+    { mode: 0o600 },
+  );
+
+  // Simulate server.mjs AND sidecar.mjs running as two independent instances sharing dataDir
+  const serverAuth = new CleveAuthManager({ dataDir });
+  const sidecarAuth = new CleveAuthManager({ dataDir });
+
+  try {
+    // Both instances warm their in-memory cache with the stale token first
+    await Promise.all([serverAuth.loadStored(), sidecarAuth.loadStored()]);
+
+    // Both trigger refresh at the exact same instant -> lockfile must serialize to 1 Clerk call
+    const [tokServer, tokSidecar] = await Promise.all([
+      serverAuth.getValidAccessToken(),
+      sidecarAuth.getValidAccessToken(),
+    ]);
+    assert.equal(refreshCalls, 1);
+    assert.equal(lastRefreshResource, "https://app.cleve.ai");
+    assert.equal(tokServer, "at_2");
+    assert.equal(tokSidecar, "at_2");
+
+    // If a sibling process hits 401 with old token at_1 while disk already has at_2,
+    // it must adopt at_2 from disk with ZERO extra Clerk refresh calls!
+    const adopted = await sidecarAuth.getValidAccessToken(true, "at_1");
+    assert.equal(adopted, "at_2");
+    assert.equal(refreshCalls, 1);
+
+    // Verify oauth.json is still intact with the newly rotated refresh token rt_2
+    const diskState = JSON.parse(await readFile(join(dataDir, "oauth.json"), "utf8"));
+    assert.equal(diskState.accessToken, "at_2");
+    assert.equal(diskState.refreshToken, "rt_2");
+  } finally {
+    await serverAuth.dispose();
+    await sidecarAuth.dispose();
+    mockClerk.close();
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------

@@ -841,8 +841,17 @@ a:focus-visible,
   padding: 24px 24px 64px;
   position: relative;
 }
+.cleve-doc-viewport.editor-viewport {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 18px 24px 16px;
+}
 .cleve-shell.compact .cleve-doc-viewport {
   padding: 16px 16px 56px;
+}
+.cleve-shell.compact .cleve-doc-viewport.editor-viewport {
+  padding: 14px 16px 14px;
 }
 
 .cleve-doc-column {
@@ -853,6 +862,13 @@ a:focus-visible,
 }
 .cleve-doc-column.full-width {
   max-width: 1080px;
+}
+.cleve-doc-column.editor-column {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
 }
 
 .cleve-doc-split {
@@ -866,6 +882,20 @@ a:focus-visible,
   overflow-y: auto;
   padding: 20px 22px 64px;
   min-width: 0;
+  min-height: 0;
+}
+.cleve-doc-split-pane.editor-pane {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 16px 20px 14px;
+}
+.cleve-doc-split-pane.editor-pane .cleve-doc-column.editor-column {
+  max-width: none;
+}
+.cleve-doc-split-pane.editor-pane .cleve-doc-title-input {
+  font-size: 21px;
+  line-height: 1.25;
 }
 .cleve-doc-split-pane:first-child {
   border-right: 1px solid var(--cleve-border);
@@ -1440,8 +1470,12 @@ a:focus-visible,
 
 /* Markdown Source Editor */
 .cleve-editor-textarea {
+  flex: 1;
+  min-height: 0;
   width: 100%;
-  min-height: 520px;
+  height: 100%;
+  overflow-y: auto;
+  padding: 0 2px 48px 0;
   border: none;
   background: transparent;
   color: var(--cleve-ink);

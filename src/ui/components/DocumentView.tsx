@@ -497,7 +497,7 @@ export const DocumentView: React.FC<DocumentViewProps> = ({
   );
 
   const renderEditorPane = () => (
-    <div className={`cleve-doc-column${fullWidth ? ' full-width' : ''}`}>
+    <div className={`cleve-doc-column editor-column${fullWidth ? ' full-width' : ''}`}>
       <div
         style={{
           display: 'flex',
@@ -566,7 +566,7 @@ export const DocumentView: React.FC<DocumentViewProps> = ({
   if (effectiveMode === 'split') {
     return (
       <div className="cleve-doc-split">
-        <div className="cleve-doc-split-pane">{renderEditorPane()}</div>
+        <div className="cleve-doc-split-pane editor-pane">{renderEditorPane()}</div>
         <div
           className="cleve-doc-split-pane"
           ref={viewportRef}
@@ -580,7 +580,7 @@ export const DocumentView: React.FC<DocumentViewProps> = ({
 
   return (
     <div
-      className="cleve-doc-viewport"
+      className={`cleve-doc-viewport${effectiveMode === 'edit' ? ' editor-viewport' : ''}`}
       ref={viewportRef}
       onScroll={effectiveMode === 'preview' ? handleScroll : undefined}
     >

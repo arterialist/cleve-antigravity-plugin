@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
-import { readFile, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, open, readFile, rm, stat } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { atomicWriteJson } from "./ui-state.ts";
 
@@ -9,8 +9,11 @@ export const CLEVE_MCP_URL = "https://app.cleve.ai/mcp";
 const DEFAULT_PROTECTED_RESOURCE_URL =
   "https://app.cleve.ai/.well-known/oauth-protected-resource/mcp";
 const DEFAULT_CLERK_AS_ISSUER = "https://clerk.cleve.ai";
-const REFRESH_LEEWAY_MS = 90_000;
+const REFRESH_LEEWAY_MS = 5 * 60_000;
 const AUTH_SESSION_TIMEOUT_MS = 10 * 60_000;
+const REFRESH_LOCK_STALE_MS = 30_000;
+const REFRESH_LOCK_WAIT_TIMEOUT_MS = 12_000;
+const REFRESH_LOCK_POLL_MS = 75;
 
 export interface ProtectedResourceMetadata {
   resource?: string;
@@ -31,6 +34,7 @@ export interface AuthorizationServerMetadata {
 export interface StoredOAuthState {
   version: 1;
   mcpUrl: string;
+  resource?: string;
   issuer: string;
   tokenEndpoint: string;
   authorizationEndpoint: string;
@@ -85,25 +89,50 @@ export class CleveAuthError extends Error {
 
 export class CleveAuthManager {
   private readonly oauthFilePath: string;
+  private readonly refreshLockPath: string;
   private readonly mcpUrl: string;
   private readonly fetchImpl: typeof fetch;
   private readonly onAuthenticated?: () => void;
   private readonly onSignedOut?: () => void;
 
   private stored: StoredOAuthState | null | undefined = undefined;
+  private storedFileKey: string | null = null;
   private pending: PendingAuthSession | null = null;
   private refreshInFlight: Promise<string> | null = null;
 
   constructor(options: AuthManagerOptions) {
     this.oauthFilePath = join(options.dataDir, "oauth.json");
+    this.refreshLockPath = join(options.dataDir, "oauth.refresh.lock");
     this.mcpUrl = options.mcpUrl ?? CLEVE_MCP_URL;
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
     this.onAuthenticated = options.onAuthenticated;
     this.onSignedOut = options.onSignedOut;
   }
 
-  async loadStored(): Promise<StoredOAuthState | null> {
-    if (this.stored !== undefined) return this.stored;
+  /**
+   * Loads stored OAuth state, automatically reloading from disk whenever another
+   * process (e.g. `server.mjs` vs `sidecar.mjs`) updates or deletes `oauth.json`.
+   */
+  async loadStored(forceReload = false): Promise<StoredOAuthState | null> {
+    let fileKey: string;
+    try {
+      const st = await stat(this.oauthFilePath);
+      fileKey = `${st.ino}:${st.size}:${st.mtimeMs}`;
+    } catch {
+      this.stored = null;
+      this.storedFileKey = null;
+      return null;
+    }
+
+    if (
+      !forceReload &&
+      this.stored !== undefined &&
+      this.storedFileKey !== null &&
+      this.storedFileKey === fileKey
+    ) {
+      return this.stored;
+    }
+
     try {
       const raw = await readFile(this.oauthFilePath, "utf8");
       const parsed = JSON.parse(raw) as Partial<StoredOAuthState>;
@@ -116,12 +145,14 @@ export class CleveAuthManager {
         typeof parsed.tokenEndpoint === "string"
       ) {
         this.stored = parsed as StoredOAuthState;
+        this.storedFileKey = fileKey;
         return this.stored;
       }
     } catch {
-      // Not signed in yet.
+      // Corrupt or unreadable file.
     }
     this.stored = null;
+    this.storedFileKey = null;
     return null;
   }
 
@@ -162,7 +193,10 @@ export class CleveAuthManager {
     return status.authenticated;
   }
 
-  async getValidAccessToken(forceRefresh = false): Promise<string> {
+  async getValidAccessToken(
+    forceRefresh = false,
+    failedAccessToken?: string,
+  ): Promise<string> {
     const stored = await this.loadStored();
     if (!stored) {
       throw new CleveAuthError(
@@ -171,11 +205,21 @@ export class CleveAuthManager {
       );
     }
 
-    const needsRefresh =
-      forceRefresh ||
-      (typeof stored.expiresAt === "number" &&
-        Date.now() >= stored.expiresAt - REFRESH_LEEWAY_MS);
+    const isExpiring = (s: StoredOAuthState) =>
+      typeof s.expiresAt === "number" && Date.now() >= s.expiresAt - REFRESH_LEEWAY_MS;
 
+    // If a sibling process already refreshed `oauth.json` to a newer access token
+    // than the one that just returned 401, adopt it immediately without calling Clerk!
+    if (
+      forceRefresh &&
+      failedAccessToken &&
+      stored.accessToken !== failedAccessToken &&
+      !isExpiring(stored)
+    ) {
+      return stored.accessToken;
+    }
+
+    const needsRefresh = forceRefresh || isExpiring(stored);
     if (!needsRefresh) {
       return stored.accessToken;
     }
@@ -189,44 +233,120 @@ export class CleveAuthManager {
     }
 
     if (!this.refreshInFlight) {
-      this.refreshInFlight = this.performTokenRefresh(stored).finally(() => {
+      this.refreshInFlight = this.performLockedTokenRefresh(
+        forceRefresh,
+        failedAccessToken ?? stored.accessToken,
+      ).finally(() => {
         this.refreshInFlight = null;
       });
     }
     return this.refreshInFlight;
   }
 
-  private async performTokenRefresh(stored: StoredOAuthState): Promise<string> {
-    const params = new URLSearchParams({
-      grant_type: "refresh_token",
-      refresh_token: stored.refreshToken!,
-      client_id: stored.clientId,
+  /**
+   * Serializes token refreshes across separate processes (`server.mjs` and `sidecar.mjs`)
+   * using an exclusive lockfile so Clerk's single-use rotating refresh tokens are never
+   * consumed twice in parallel.
+   */
+  private async performLockedTokenRefresh(
+    forceRefresh: boolean,
+    staleAccessToken: string,
+  ): Promise<string> {
+    return await this.withRefreshLock(async () => {
+      // Double-check disk INSIDE the lock: another process may have just rotated tokens!
+      const latest = await this.loadStored(true);
+      if (!latest) {
+        throw new CleveAuthError(
+          "NOT_AUTHENTICATED",
+          "Not signed in to Cleve. Connect your Cleve account to continue.",
+        );
+      }
+
+      const latestExpired =
+        typeof latest.expiresAt === "number" &&
+        Date.now() >= latest.expiresAt - REFRESH_LEEWAY_MS;
+
+      if (latest.accessToken !== staleAccessToken && !latestExpired) {
+        return latest.accessToken;
+      }
+
+      if (!forceRefresh && !latestExpired) {
+        return latest.accessToken;
+      }
+
+      if (!latest.refreshToken) {
+        throw new CleveAuthError(
+          "NOT_AUTHENTICATED",
+          "Cleve session expired and no refresh token is available. Please sign in again.",
+        );
+      }
+
+      return await this.performTokenRefresh(latest);
     });
-    if (stored.clientSecret) {
-      params.set("client_secret", stored.clientSecret);
-    }
+  }
 
-    let response: Response;
-    try {
-      response = await this.fetchImpl(stored.tokenEndpoint, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/x-www-form-urlencoded",
-          Accept: "application/json",
-        },
-        body: params.toString(),
+  private async performTokenRefresh(stored: StoredOAuthState): Promise<string> {
+    const requestRefresh = async (includeResource: boolean) => {
+      const params = new URLSearchParams({
+        grant_type: "refresh_token",
+        refresh_token: stored.refreshToken!,
+        client_id: stored.clientId,
       });
-    } catch (err) {
-      throw new CleveAuthError(
-        "NETWORK_ERROR",
-        `Failed to reach Cleve OAuth token endpoint: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      if (stored.clientSecret) {
+        params.set("client_secret", stored.clientSecret);
+      }
+      if (includeResource && stored.resource) {
+        params.set("resource", stored.resource);
+      }
+
+      let response: Response;
+      try {
+        response = await this.fetchImpl(stored.tokenEndpoint, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/x-www-form-urlencoded",
+            Accept: "application/json",
+          },
+          body: params.toString(),
+        });
+      } catch (err) {
+        throw new CleveAuthError(
+          "NETWORK_ERROR",
+          `Failed to reach Cleve OAuth token endpoint: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+      const bodyText = await response.text();
+      return { response, bodyText };
+    };
+
+    let { response, bodyText } = await requestRefresh(Boolean(stored.resource));
+
+    // If the authorization server rejected the optional RFC 8707 resource parameter
+    // (invalid_target) without consuming the refresh token, retry once without resource.
+    if (
+      !response.ok &&
+      response.status === 400 &&
+      stored.resource &&
+      /invalid_target|resource/i.test(bodyText)
+    ) {
+      ({ response, bodyText } = await requestRefresh(false));
     }
 
-    const bodyText = await response.text();
     if (!response.ok) {
+      console.error(
+        `[cleve-ui] OAuth token refresh failed (${response.status}): ${bodyText.slice(0, 200)}`,
+      );
       if (response.status === 400 || response.status === 401) {
-        // Refresh token revoked/expired; clear stored state so UI prompts re-auth.
+        // Before clearing oauth.json, re-check disk in case another process wrote fresh tokens.
+        const onDisk = await this.loadStored(true);
+        if (
+          onDisk &&
+          (onDisk.accessToken !== stored.accessToken ||
+            onDisk.refreshToken !== stored.refreshToken)
+        ) {
+          return onDisk.accessToken;
+        }
+        // Refresh token is genuinely revoked/expired; clear stored state so UI prompts re-auth.
         await this.signOut();
         throw new CleveAuthError(
           "NOT_AUTHENTICATED",
@@ -268,6 +388,57 @@ export class CleveAuthManager {
     return next.accessToken;
   }
 
+  private async withRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
+    await mkdir(dirname(this.refreshLockPath), { recursive: true, mode: 0o700 });
+    const deadline = Date.now() + REFRESH_LOCK_WAIT_TIMEOUT_MS;
+    let acquired = false;
+
+    while (!acquired) {
+      try {
+        const handle = await open(this.refreshLockPath, "wx", 0o600);
+        try {
+          await handle.writeFile(
+            JSON.stringify({ pid: process.pid, at: Date.now() }) + "\n",
+            "utf8",
+          );
+        } finally {
+          await handle.close();
+        }
+        acquired = true;
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException)?.code;
+        if (code !== "EEXIST") {
+          // Unexpected filesystem error; fall back to executing without lock.
+          break;
+        }
+        // Reclaim stale lock left behind by a crashed process.
+        try {
+          const lockStat = await stat(this.refreshLockPath);
+          if (Date.now() - lockStat.mtimeMs > REFRESH_LOCK_STALE_MS) {
+            await rm(this.refreshLockPath, { force: true });
+            continue;
+          }
+        } catch {
+          // Lock was just released by the other process; retry immediately.
+          continue;
+        }
+        if (Date.now() >= deadline) {
+          // Timed out waiting; break and rely on double-checked disk reload.
+          break;
+        }
+        await new Promise((r) => setTimeout(r, REFRESH_LOCK_POLL_MS));
+      }
+    }
+
+    try {
+      return await fn();
+    } finally {
+      if (acquired) {
+        await rm(this.refreshLockPath, { force: true }).catch(() => {});
+      }
+    }
+  }
+
   /**
    * Starts RFC 9728 + RFC 8414 discovery, RFC 7591 Dynamic Client Registration,
    * and an ephemeral localhost OAuth 2.0 PKCE (S256) loopback callback server.
@@ -296,10 +467,17 @@ export class CleveAuthManager {
       const codeChallenge = generateCodeChallenge(codeVerifier);
       const state = base64UrlEncode(randomBytes(24));
 
-      const scopes =
+      const baseScopes =
         resourceMeta.scopes_supported && resourceMeta.scopes_supported.length > 0
-          ? resourceMeta.scopes_supported
+          ? [...resourceMeta.scopes_supported]
           : ["profile", "email"];
+      if (
+        asMeta.scopes_supported?.includes("offline_access") &&
+        !baseScopes.includes("offline_access")
+      ) {
+        baseScopes.push("offline_access");
+      }
+      const scopes = baseScopes;
 
       const resource = resourceMeta.resource ?? this.mcpUrl;
 
@@ -386,6 +564,7 @@ export class CleveAuthManager {
   async signOut(): Promise<void> {
     await this.cleanupPending();
     this.stored = null;
+    this.storedFileKey = null;
     try {
       await rm(this.oauthFilePath, { force: true });
     } catch {
@@ -686,6 +865,7 @@ export class CleveAuthManager {
     const stored: StoredOAuthState = {
       version: 1,
       mcpUrl: this.mcpUrl,
+      resource: pending.resource,
       issuer: pending.asMeta.issuer,
       tokenEndpoint: pending.asMeta.token_endpoint,
       authorizationEndpoint: pending.asMeta.authorization_endpoint,
@@ -715,6 +895,12 @@ export class CleveAuthManager {
   private async persistStored(state: StoredOAuthState): Promise<void> {
     this.stored = state;
     await atomicWriteJson(this.oauthFilePath, state, 0o600);
+    try {
+      const st = await stat(this.oauthFilePath);
+      this.storedFileKey = `${st.ino}:${st.size}:${st.mtimeMs}`;
+    } catch {
+      this.storedFileKey = null;
+    }
   }
 
   private async cleanupPending(): Promise<void> {
